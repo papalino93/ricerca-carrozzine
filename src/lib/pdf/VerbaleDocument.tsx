@@ -36,9 +36,8 @@ export interface DatiContratto {
   dataNascita?: string | null;
   codiceFiscale?: string | null;
   documento?: string | null;
-  /** Importi come li ha scritti l'operatore ("50", "2,50"). */
+  /** Importo come l'ha scritto l'operatore ("50", "2,50"). */
   cauzione?: string | null;
-  penale?: string | null;
 }
 
 export interface VerbaleDocumentProps {
@@ -428,7 +427,6 @@ function Prospetti({
         <Caselle
           celle={[
             ["Consegna e ritiro a domicilio", tariffa?.costoConsegna != null ? fmtEuro(tariffa.costoConsegna) : ""],
-            ["Penale giornaliera per ritardata restituzione", importo(contratto?.penale)],
           ]}
           last={!tariffa?.nota}
         />

@@ -1,7 +1,8 @@
 /**
  * Le 15 clausole del contratto di noleggio, trascritte dal modulo cartaceo del
- * negozio. Cambiano solo la 1 e la 2 (qui i dati stanno sopra, non in calce) e
- * il riferimento al regolamento privacy nella 12. Una per riga: il numero davanti va in una
+ * negozio. Cambiano la 1 e la 2 (qui i dati stanno sopra, non in calce), la 11
+ * (il negozio non applica più la penale) e il riferimento al regolamento
+ * privacy nella 12. Una per riga: il numero davanti va in una
  * colonna sua (vedi VerbaleDocument). Si possono cambiare da Impostazioni →
  * Azienda, e in quel caso vale il testo salvato lì.
  */
@@ -16,7 +17,7 @@ const CLAUSOLE = [
   "Il noleggio comporta il pagamento del corrispettivo giornaliero che viene esposto nel “prospetto contabile” e che il cliente/utilizzatore dichiara di conoscere ed accettare.",
   "Il cliente/utilizzatore, in concomitanza con il ritiro dei beni noleggiati, versa al noleggiatore un DEPOSITO CAUZIONALE infruttifero la cui misura è riportata nel “prospetto contabile” che sarà restituito al termine del noleggio.",
   "Al momento della riconsegna i beni noleggiati devono trovarsi completi ed in perfetto stato di funzionamento nonché integri in tutte le loro parti; eventuali danni arrecati ai beni noleggiati dal cliente/utilizzatore durante il periodo di noleggio, con l'esclusione del degrado tecnico dovuto al normale uso, gli saranno addebitati al momento della riconsegna.",
-  "La mancata restituzione dei beni noleggiati entro la data riportata nel prospetto “Durata del noleggio” comporterà il pagamento da parte del cliente/utilizzatore, oltre al corrispettivo giornaliero di noleggio concordato, di una penale giornaliera prevista contrattualmente specificata nel “prospetto contabile” da applicarsi dalla data prevista di riconsegna riportata nel prospetto “Durata del noleggio” alla data effettiva di riconsegna dei beni; decorsi comunque 30 giorni dalla data prevista per la riconsegna il noleggiatore è autorizzato a richiedere al cliente/utilizzatore la immediata restituzione dei beni locati ed il pagamento del noleggio e della penale, salvo ogni altro diritto di risarcimento conseguente al ritardo.",
+  "La mancata restituzione dei beni noleggiati entro la data riportata nel prospetto “Durata del noleggio” comporterà il pagamento da parte del cliente/utilizzatore del corrispettivo giornaliero di noleggio concordato sino alla data effettiva di riconsegna dei beni; decorsi comunque 30 giorni dalla data prevista per la riconsegna il noleggiatore è autorizzato a richiedere al cliente/utilizzatore la immediata restituzione dei beni locati ed il pagamento del noleggio, salvo ogni altro diritto di risarcimento conseguente al ritardo.",
   "Il cliente/utilizzatore con la firma in calce autorizza il noleggiatore al trattamento dei dati personali in base al Regolamento (UE) 2016/679.",
   "Per quanto non previsto nel presente atto, valgono le norme di legge in materia di locazione di cose mobili (art. 1571 e segg. Cod. Civ.).",
   "Per qualsiasi controversia il foro competente è esclusivamente quello di Firenze.",
@@ -40,3 +41,14 @@ export function dividiClausole(testo: string): { clausole: string[]; approvazion
     approvazione: righe.filter(approva).join(" ") || null,
   };
 }
+
+/** Informativa stampata su contratti e commesse: riprende quella del negozio,
+ * con i dati attuali della società e le finalità di noleggi e vendite. */
+export const INFORMATIVA_PRIVACY_CONTRATTI = [
+  "Informativa sul trattamento dei dati personali (artt. 13 e 14 del Regolamento UE 2016/679).",
+  "Titolare del trattamento: Medical Center S.r.l., Via di Scandicci 55/B-C-D, 50018 Scandicci (FI), in persona della legale rappresentante Claudia Amulfi; email medicalcenter.scandicci@gmail.com, tel. 055 254170.",
+  "Dati e finalità: i dati anagrafici e di contatto, quelli del noleggio o dell'ordine e la firma sono trattati per eseguire il contratto e per i relativi obblighi amministrativi e fiscali. Il tipo di articolo può rivelare, anche indirettamente, informazioni sullo stato di salute: sono trattate solo per le stesse finalità.",
+  "Comunicazione: i dati non vengono diffusi. Possono essere comunicati, per le sole finalità indicate, a chi collabora con Medical Center per le procedure amministrative e fiscali e ai fornitori dei servizi informatici usati per conservarli, alcuni dei quali li trattano negli Stati Uniti con le garanzie previste dal Regolamento.",
+  "Conservazione: 10 anni per i dati di rilievo fiscale, salvo tempi più lunghi in caso di procedure, accertamenti o contestazioni in corso.",
+  "Diritti: l'interessato può chiedere accesso, copia, rettifica, cancellazione, limitazione, opposizione e portabilità dei propri dati scrivendo al Titolare, che risponde entro 1 mese, e può proporre reclamo al Garante per la protezione dei dati personali. Senza i dati richiesti non è possibile fornire il servizio.",
+].join("\n");
