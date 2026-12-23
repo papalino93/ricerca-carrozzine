@@ -24,6 +24,17 @@ interface DocumentPanelProps {
   conferma?: string;
 }
 
+/** Righe del contratto che il gestionale non registra: compilate qui, finiscono
+ * solo sul PDF. */
+const CONTRATTO_VUOTO = {
+  luogoNascita: "",
+  dataNascita: "",
+  codiceFiscale: "",
+  documento: "",
+  cauzione: "",
+  penale: "",
+};
+
 interface VerbaleGenerato {
   /** Il contenuto con cui è stato generato: finché non cambia, stampare e
    * scaricare riusano lo stesso file invece di crearne (e registrarne nel
@@ -93,6 +104,10 @@ export function DocumentPanel({ device, onClose, forcedTipo, conferma }: Documen
   // null finché non è arrivato dall'anagrafica: se si stampa prima, lo
   // cerca il server.
   const [clienteIndirizzo, setClienteIndirizzo] = useState<string | null>(null);
+  const [rientro, setRientro] = useState(device.alPrevisto ?? "");
+  const [contratto, setContratto] = useState(CONTRATTO_VUOTO);
+  const scriviContratto = (campo: keyof typeof CONTRATTO_VUOTO, valore: string) =>
+    setContratto((prev) => ({ ...prev, [campo]: valore }));
   // Parte VUOTO di proposito. La nota della scheda è un'annotazione interna
   // di magazzino ("ruota da sostituire", "cliente moroso"): pre-riempirla
   // qui la faceva finire stampata sul verbale che il cliente firma e porta
@@ -105,6 +120,7 @@ export function DocumentPanel({ device, onClose, forcedTipo, conferma }: Documen
   const [driveConfigured, setDriveConfigured] = useState(false);
   const [firmaCliente, setFirmaCliente] = useState<string | null>(null);
   const [firmaOperatore, setFirmaOperatore] = useState<string | null>(null);
+  const [firmaClausole, setFirmaClausole] = useState<string | null>(null);
   const [azione, setAzione] = useState<Azione | null>(null);
   // Oltre allo stato: due clic ravvicinati partono prima che il pulsante
   // risulti disabilitato, e ogni generazione lascia una riga nel registro.
@@ -135,9 +151,19 @@ export function DocumentPanel({ device, onClose, forcedTipo, conferma }: Documen
   useEffect(() => {
     if (!device.cliente) return;
     let vivo = true;
-    fetch(`/api/clienti/indirizzo?nome=${encodeURIComponent(device.cliente)}`)
+    fetch(`/api/clienti/indirizzo?contratto=1&nome=${encodeURIComponent(device.cliente)}`)
       .then((res) => (res.ok ? res.json() : null))
-      .then((body) => vivo && body && setClienteIndirizzo((v) => v ?? body.completo))
+      .then((body) => {
+        if (!vivo || !body) return;
+        setClienteIndirizzo((v) => v ?? body.completo);
+        // Quello già scritto a mano nel frattempo resta com'è.
+        setContratto((v) => ({
+          ...v,
+          luogoNascita: v.luogoNascita || body.luogoNascita || "",
+          dataNascita: v.dataNascita || body.dataNascita || "",
+          codiceFiscale: v.codiceFiscale || body.codiceFiscale || "",
+        }));
+      })
       .catch(() => undefined);
     return () => {
       vivo = false;
@@ -145,7 +171,7 @@ export function DocumentPanel({ device, onClose, forcedTipo, conferma }: Documen
   }, [device.cliente]);
 
   const hasTariffa = device.tariffaApplicata != null && device.tariffaUnita != null;
-  const firmato = driveConfigured && Boolean(firmaCliente || firmaOperatore);
+  const firmato = driveConfigured && Boolean(firmaCliente || firmaOperatore || firmaClausole);
   const payload = JSON.stringify({
     tipo,
     numeroContratto: numeroContratto.trim(),
@@ -174,6 +200,12 @@ export function DocumentPanel({ device, onClose, forcedTipo, conferma }: Documen
       : null,
     firmaCliente: driveConfigured ? firmaCliente : null,
     firmaOperatore: driveConfigured ? firmaOperatore : null,
+    ...(tipo === "consegna"
+      ? {
+          firmaClausole: driveConfigured ? firmaClausole : null,
+          contratto: { ...contratto, al: rientro },
+        }
+      : {}),
   });
   const pronto = pdf?.chiave === payload ? pdf : null;
 
@@ -236,6 +268,7 @@ export function DocumentPanel({ device, onClose, forcedTipo, conferma }: Documen
     // sulla consegna non deve finire sul verbale di restituzione.
     setFirmaCliente(null);
     setFirmaOperatore(null);
+    setFirmaClausole(null);
     setAskClose(false);
     setError(null);
   }
@@ -281,6 +314,14 @@ export function DocumentPanel({ device, onClose, forcedTipo, conferma }: Documen
     }
     if (firmato && !clienteNome.trim()) {
       setError("Scrivi il nome del cliente: il documento è firmato ma non dice da chi.");
+      return;
+    }
+    if (tipo === "consegna" && rientro && rientro < data) {
+      setError("Il rientro previsto è prima dell'inizio del noleggio: controlla le date.");
+      return;
+    }
+    if (tipo === "consegna" && firmato && Boolean(firmaCliente) !== Boolean(firmaClausole)) {
+      setError("Il cliente deve firmare in tutti e due i riquadri: il contratto e le clausole da approvare a parte.");
       return;
     }
     inCorsoRef.current = true;
@@ -462,6 +503,93 @@ export function DocumentPanel({ device, onClose, forcedTipo, conferma }: Documen
           </div>
         </div>
 
+        {tipo === "consegna" ? (
+          <>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="nol-doc-rientro">Rientro previsto</label>
+                <input
+                  id="nol-doc-rientro"
+                  type="date"
+                  min={data || undefined}
+                  value={rientro}
+                  onChange={(e) => setRientro(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="nol-doc-documento">Documento d&apos;identità</label>
+                <input
+                  id="nol-doc-documento"
+                  value={contratto.documento}
+                  onChange={(e) => scriviContratto("documento", e.target.value)}
+                  placeholder="Tipo e numero"
+                  maxLength={80}
+                  autoComplete="off"
+                />
+              </div>
+            </div>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="nol-doc-cauzione">Deposito cauzionale €</label>
+                <input
+                  id="nol-doc-cauzione"
+                  inputMode="decimal"
+                  value={contratto.cauzione}
+                  onChange={(e) => scriviContratto("cauzione", e.target.value)}
+                  maxLength={20}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="nol-doc-penale">Penale al giorno €</label>
+                <input
+                  id="nol-doc-penale"
+                  inputMode="decimal"
+                  value={contratto.penale}
+                  onChange={(e) => scriviContratto("penale", e.target.value)}
+                  maxLength={20}
+                  autoComplete="off"
+                />
+              </div>
+            </div>
+            <div className="field">
+              <label htmlFor="nol-doc-cf">Codice fiscale</label>
+              <input
+                id="nol-doc-cf"
+                value={contratto.codiceFiscale}
+                onChange={(e) => scriviContratto("codiceFiscale", e.target.value.toUpperCase())}
+                maxLength={16}
+                autoComplete="off"
+              />
+            </div>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="nol-doc-luogo">Nato/a a</label>
+                <input
+                  id="nol-doc-luogo"
+                  value={contratto.luogoNascita}
+                  onChange={(e) => scriviContratto("luogoNascita", e.target.value)}
+                  maxLength={80}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="nol-doc-nascita">Data di nascita</label>
+                <input
+                  id="nol-doc-nascita"
+                  type="date"
+                  value={contratto.dataNascita}
+                  onChange={(e) => scriviContratto("dataNascita", e.target.value)}
+                />
+              </div>
+            </div>
+            <p className="nol-muted nol-gap">
+              I campi vuoti restano in bianco sul contratto, da completare a penna. Documento, cauzione e
+              penale compaiono solo sul PDF: il gestionale non li conserva.
+            </p>
+          </>
+        ) : null}
+
         {hasTariffa ? (
           <div className="nol-tariffa-box">
             <div>
@@ -525,6 +653,12 @@ export function DocumentPanel({ device, onClose, forcedTipo, conferma }: Documen
             </p>
             {/* key: cambiando tipo di documento i riquadri ripartono puliti. */}
             <SignaturePad key={`c-${tipo}`} label="Firma cliente" onChange={setFirmaCliente} />
+            {tipo === "consegna" ? (
+              <SignaturePad
+                label="Firma cliente per le clausole da approvare a parte"
+                onChange={setFirmaClausole}
+              />
+            ) : null}
             <SignaturePad key={`o-${tipo}`} label="Firma operatore" onChange={setFirmaOperatore} />
           </div>
         ) : null}

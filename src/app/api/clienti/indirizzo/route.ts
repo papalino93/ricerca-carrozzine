@@ -6,7 +6,8 @@ import { listClients } from "@/lib/clients";
 export const runtime = "nodejs";
 
 /** L'indirizzo di UN cliente, chiesto quando lo si sceglie: l'elenco dei
- * suggerimenti porta nel browser solo nomi e telefoni. */
+ * suggerimenti porta nel browser solo nomi e telefoni. Con ?contratto=1 anche
+ * nascita e codice fiscale, che servono solo a compilare il contratto. */
 export async function GET(req: NextRequest) {
   const unauthorized = await requireBasicAuth(req);
   if (unauthorized) return unauthorized;
@@ -20,6 +21,13 @@ export async function GET(req: NextRequest) {
       cap: c?.cap ?? "",
       localita: c?.localita ?? "",
       completo: c ? indirizzoCompleto(c) : "",
+      ...(req.nextUrl.searchParams.get("contratto") === "1"
+        ? {
+            luogoNascita: c?.luogoNascita ?? "",
+            dataNascita: c?.dataNascita ?? "",
+            codiceFiscale: c?.codiceFiscale ?? "",
+          }
+        : {}),
     });
   } catch (err) {
     console.error("Lettura dell'indirizzo non riuscita:", (err as Error)?.message);

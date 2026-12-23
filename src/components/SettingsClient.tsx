@@ -347,7 +347,7 @@ export function SettingsClient({
               <TestoLegale
                 id="imp-condizioni"
                 etichetta="Clausole del contratto di noleggio"
-                aiuto="Una clausola per riga, con il suo numero davanti (es. “1. …”). Sul contratto compaiono sotto i dati e sopra le firme."
+                aiuto="Una clausola per riga, con il suo numero davanti (es. “1. …”). La riga con “artt. 1341 e 1342”, senza numero, si stampa sopra la seconda firma del cliente: se aggiungi o togli clausole, controlla i numeri che cita."
                 valore={bozza.condizioniGenerali}
                 onChange={(v) => scrivi("condizioniGenerali", v)}
               />

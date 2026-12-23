@@ -3,7 +3,7 @@ import { requireBasicAuth } from "@/lib/basic-auth";
 import { registraAttivita } from "@/lib/attivita";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { getSettings, type CompanySettings } from "@/lib/settings";
-import { VerbaleDocument, type DocumentoTipo, type TariffaDocumento } from "@/lib/pdf/VerbaleDocument";
+import { VerbaleDocument, type DatiContratto, type DocumentoTipo, type TariffaDocumento } from "@/lib/pdf/VerbaleDocument";
 import { appendDocumentLog } from "@/lib/documentLog";
 import { isDriveConfigured, uploadSignedDocument } from "@/lib/drive";
 import { todayIso } from "@/lib/dates";
@@ -37,6 +37,8 @@ interface DocumentoRequestBody {
    * schermo — vedi anche isDriveConfigured più sotto. */
   firmaCliente?: string | null;
   firmaOperatore?: string | null;
+  firmaClausole?: string | null;
+  contratto?: DatiContratto | null;
 }
 
 // Una firma tracciata a schermo pesa poche decine di KB: oltre questi limiti
@@ -49,7 +51,8 @@ function troppoLungo(body: DocumentoRequestBody): boolean {
   return (
     lunghezza(body.firmaCliente) > MAX_FIRMA ||
     lunghezza(body.firmaOperatore) > MAX_FIRMA ||
-    [body.note, body.data, body.numeroContratto, body.cliente?.nome, body.cliente?.telefono, body.cliente?.indirizzo].some(
+    lunghezza(body.firmaClausole) > MAX_FIRMA ||
+    [...Object.values(body.contratto ?? {}), body.note, body.data, body.numeroContratto, body.cliente?.nome, body.cliente?.telefono, body.cliente?.indirizzo].some(
       (v) => lunghezza(v) > MAX_TESTO
     )
   );
@@ -81,6 +84,8 @@ function buildDocument(body: DocumentoRequestBody, settings: CompanySettings, in
       tariffa={body.tariffa ?? null}
       firmaClienteUrl={body.firmaCliente ?? null}
       firmaOperatoreUrl={body.firmaOperatore ?? null}
+      firmaClausoleUrl={body.firmaClausole ?? null}
+      contratto={body.contratto ?? null}
     />
   );
 }

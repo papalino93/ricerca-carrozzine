@@ -1,4 +1,5 @@
 import "server-only";
+import { CONTRATTO_NOLEGGIO } from "./contratto-testi";
 import { allineaColonne } from "./colonne";
 import { DatiNonValidi, rigaDiTesto } from "./impostazioni-validazione";
 import { parseNumero } from "./importo";
@@ -54,10 +55,12 @@ const HEADER = [
   "InformativaPrivacyFedelta",
 ];
 
-// Segnaposto: NON è una clausola legale valida, va rivista da un
-// commercialista o consulente prima di un uso reale con i clienti.
-export const DEFAULT_CONDIZIONI_GENERALI =
-  "Il sottoscritto dichiara di aver ricevuto in noleggio l'ausilio sopra descritto e di averlo verificato funzionante e in buono stato. Si impegna a restituirlo nelle medesime condizioni, salvo la normale usura d'uso. [Testo segnaposto: da far verificare e integrare da un commercialista o consulente prima dell'uso reale con i clienti.]";
+export const DEFAULT_CONDIZIONI_GENERALI = CONTRATTO_NOLEGGIO;
+
+/** Il vecchio testo provvisorio, se era stato salvato così com'era: non è mai
+ * stato una clausola vera, quindi al suo posto valgono quelle del contratto. */
+const eProvvisorio = (testo: string) =>
+  testo.startsWith("Il sottoscritto dichiara di aver ricevuto in noleggio") && testo.includes("[Testo segnaposto");
 
 // Segnaposto onesto, NON un'informativa legalmente valida: manca almeno la
 // conferma di un legale sui tempi di conservazione (variano per obblighi
@@ -152,7 +155,8 @@ function daRiga(row: string[]): CompanySettings {
     telefono: telefono || "",
     logoUrl: logoUrl || "",
     firmaDirezioneUrl: firmaDirezioneUrl || "",
-    condizioniGenerali: condizioniGenerali || DEFAULT_CONDIZIONI_GENERALI,
+    condizioniGenerali:
+      condizioniGenerali && !eProvvisorio(condizioniGenerali) ? condizioniGenerali : DEFAULT_CONDIZIONI_GENERALI,
     informativaPrivacy: informativaPrivacy || DEFAULT_INFORMATIVA_PRIVACY,
     puntiPerEuro: numOrDefault(puntiPerEuro, DEFAULT_PUNTI_PER_EURO),
     sogliaPremioPunti: numOrDefault(sogliaPremioPunti, DEFAULT_SOGLIA_PREMIO_PUNTI),

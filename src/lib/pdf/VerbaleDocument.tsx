@@ -1,5 +1,8 @@
 import { Document, Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import type { CompanySettings } from "@/lib/settings";
+import { dividiClausole } from "@/lib/contratto-testi";
+import { daysBetweenIso, isIsoDay } from "@/lib/dates";
+import { parseNumero } from "@/lib/importo";
 import { fmtEuro } from "@/lib/tariffe-types";
 import { pdfText } from "./pdf-text";
 import { LogoMedicalCenter } from "./logo";
@@ -22,6 +25,20 @@ export interface TariffaDocumento {
   /** Nota accessoria della tariffa (es. "+ 35€ materassino"): testo libero,
    * NON un importo — stampata così com'è, mai sommata al totale. */
   nota?: string | null;
+}
+
+/** Dati che servono solo al contratto. Quelli vuoti si stampano in bianco, da
+ * completare a penna. */
+export interface DatiContratto {
+  /** Rientro previsto (ISO). */
+  al?: string | null;
+  luogoNascita?: string | null;
+  dataNascita?: string | null;
+  codiceFiscale?: string | null;
+  documento?: string | null;
+  /** Importi come li ha scritti l'operatore ("50", "2,50"). */
+  cauzione?: string | null;
+  penale?: string | null;
 }
 
 export interface VerbaleDocumentProps {
@@ -52,6 +69,9 @@ export interface VerbaleDocumentProps {
    * quel caso restano le righe vuote da firmare a penna, come sempre. */
   firmaClienteUrl?: string | null;
   firmaOperatoreUrl?: string | null;
+  /** Seconda firma del cliente, per le clausole da approvare a parte. */
+  firmaClausoleUrl?: string | null;
+  contratto?: DatiContratto | null;
 }
 
 const styles = StyleSheet.create({
@@ -235,6 +255,38 @@ const styles = StyleSheet.create({
     fontSize: 8,
     lineHeight: 1.3,
   },
+  pair: {
+    flexDirection: "row",
+    borderBottomWidth: 1,
+    borderBottomColor: LINE,
+  },
+  pairLast: {
+    flexDirection: "row",
+  },
+  pairCell: {
+    flex: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  pairDivider: {
+    borderLeftWidth: 1,
+    borderLeftColor: LINE,
+  },
+  pairLabel: {
+    fontSize: 7.5,
+    color: INK_SOFT,
+    marginBottom: 2,
+  },
+  pairValue: {
+    fontSize: 10,
+    fontWeight: 700,
+    minHeight: 16,
+  },
+  statement: {
+    fontSize: 8,
+    lineHeight: 1.3,
+    marginTop: 10,
+  },
   footer: {
     position: "absolute",
     bottom: 22,
@@ -287,10 +339,108 @@ function Riga({ label, value, last }: { label: string; value: string; last?: boo
   );
 }
 
+/** Caselle affiancate del contratto, con l'etichetta sopra: chi compila a
+ * penna quelle vuote ha tutta la larghezza per scrivere. */
+function Caselle({ celle, last }: { celle: [string, string][]; last?: boolean }) {
+  return (
+    <View style={last ? styles.pairLast : styles.pair} wrap={false}>
+      {celle.map(([label, value], i) => (
+        <View key={label} style={i ? [styles.pairCell, styles.pairDivider] : styles.pairCell}>
+          <Text style={styles.pairLabel}>{label}</Text>
+          <Text style={styles.pairValue}>{pdfText(value) || " "}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+const giorno = (iso: string | null | undefined) => (iso ? fmtDate(iso) : "");
+
+/** "50" diventa "50,00 €"; quello che non è un numero ("compresa") resta com'è. */
+function importo(testo: string | null | undefined): string {
+  const pulito = testo?.replace(/€/g, "").trim() ?? "";
+  const n = parseNumero(pulito);
+  return n == null ? pulito : fmtEuro(n);
+}
+
+/** I quattro prospetti citati dalle clausole, con gli stessi nomi. */
+function Prospetti({
+  data,
+  dispositivo,
+  cliente,
+  tariffa,
+  contratto,
+}: Pick<VerbaleDocumentProps, "data" | "dispositivo" | "cliente" | "tariffa" | "contratto">) {
+  const al = contratto?.al ?? "";
+  // Il giorno del ritiro e quello della riconsegna contano tutti e due.
+  const tra = isIsoDay(data) && isIsoDay(al) ? daysBetweenIso(data, al) : null;
+  const totale = tra != null && tra >= 0 ? String(tra + 1) : "";
+  return (
+    <>
+      <Text style={styles.sectionLabel}>Dati cliente/utilizzatore</Text>
+      <View style={styles.table}>
+        <Caselle celle={[["Cognome e nome", cliente.nome], ["Recapito telefonico", cliente.telefono]]} />
+        <Caselle celle={[["Nato/a a", contratto?.luogoNascita ?? ""], ["Il", giorno(contratto?.dataNascita)]]} />
+        <Caselle celle={[["Residente in", cliente.indirizzo]]} />
+        <Caselle
+          celle={[["Codice fiscale", contratto?.codiceFiscale ?? ""], ["Documento", contratto?.documento ?? ""]]}
+          last
+        />
+      </View>
+
+      {/* Marca e modello non si stampano: a identificare l'ausilio è il
+          codice sull'etichetta, che deve saltare all'occhio. */}
+      <Text style={styles.sectionLabel}>Descrizione del bene</Text>
+      <View style={styles.table}>
+        <View style={styles.codeRow} wrap={false}>
+          <Text style={styles.codeLabel}>Codice ausilio</Text>
+          <Text style={styles.codeValue}>{pdfText(dispositivo.codice)}</Text>
+        </View>
+        <Caselle
+          celle={[
+            ["Categoria", dispositivo.categoria],
+            ...(dispositivo.larghezza != null
+              ? [["Larghezza seduta", `${dispositivo.larghezza} cm`] as [string, string]]
+              : []),
+          ]}
+          last
+        />
+      </View>
+
+      <Text style={styles.sectionLabel}>Durata del noleggio</Text>
+      <View style={styles.table}>
+        <Caselle celle={[["Dal", giorno(data)], ["Al", giorno(al)], ["Totale giorni", totale]]} last />
+      </View>
+
+      <Text style={styles.sectionLabel}>Prospetto contabile</Text>
+      <View style={styles.table}>
+        <Caselle
+          celle={[
+            [
+              "Corrispettivo noleggio",
+              tariffa
+                ? `${fmtEuro(tariffa.importo)} ${tariffa.unita === "settimana" ? "alla settimana" : "al giorno"}`
+                : "",
+            ],
+            ["Deposito cauzionale", importo(contratto?.cauzione)],
+          ]}
+        />
+        <Caselle
+          celle={[
+            ["Consegna e ritiro a domicilio", tariffa?.costoConsegna != null ? fmtEuro(tariffa.costoConsegna) : ""],
+            ["Penale giornaliera per ritardata restituzione", importo(contratto?.penale)],
+          ]}
+          last={!tariffa?.nota}
+        />
+        {tariffa?.nota ? <Caselle celle={[["Nota", tariffa.nota]]} last /> : null}
+      </View>
+    </>
+  );
+}
+
 /** Una clausola per riga, così come scritte in Impostazioni; il numero, se
  * c'è, va in una colonna sua per far risaltare l'inizio di ognuna. */
-function Clausole({ testo }: { testo: string }) {
-  const righe = testo.split(/\r?\n/).map((r) => r.trim()).filter(Boolean);
+function Clausole({ righe }: { righe: string[] }) {
   if (righe.length === 0) return null;
   return (
     <>
@@ -333,7 +483,10 @@ export function VerbaleDocument({
   tariffa,
   firmaClienteUrl,
   firmaOperatoreUrl,
+  firmaClausoleUrl,
+  contratto,
 }: VerbaleDocumentProps) {
+  const { clausole, approvazione } = dividiClausole(settings.condizioniGenerali);
   const inizioNoleggio =
     tipo === "restituzione" && dispositivo.dal ? fmtDate(dispositivo.dal) : null;
 
@@ -377,64 +530,99 @@ export function VerbaleDocument({
         </View>
         <View style={styles.accentBar} />
 
-        <Text style={styles.sectionLabel}>Cliente</Text>
-        <View style={styles.table}>
-          <Riga label="Nome e cognome" value={cliente.nome} />
-          <Riga label="Indirizzo" value={cliente.indirizzo} />
-          <Riga label="Telefono" value={cliente.telefono} last />
-        </View>
-
-        {/* Marca e modello non si stampano: a identificare l'ausilio è il
-            codice sull'etichetta, che deve saltare all'occhio. */}
-        <Text style={styles.sectionLabel}>Ausilio</Text>
-        <View style={styles.table}>
-          <View style={styles.codeRow} wrap={false}>
-            <Text style={styles.codeLabel}>Codice ausilio</Text>
-            <Text style={styles.codeValue}>{pdfText(dispositivo.codice)}</Text>
-          </View>
-          <Riga label="Categoria" value={dispositivo.categoria} />
-          {dispositivo.larghezza != null ? (
-            <Riga label="Larghezza seduta" value={`${dispositivo.larghezza} cm`} />
-          ) : null}
-          {inizioNoleggio ? <Riga label="A noleggio dal" value={inizioNoleggio} /> : null}
-          <Riga label={DATE_LABEL[tipo]} value={fmtDate(data)} last />
-        </View>
-
-        {/* Il verbale non riporta mai un totale calcolato: solo le tariffe
-            così come sono. La nota è testo libero (es. "+ 35€ materassino"),
-            mai sommata. */}
-        {tariffa ? (
+        {tipo === "consegna" ? (
+          <Prospetti
+            data={data}
+            dispositivo={dispositivo}
+            cliente={cliente}
+            tariffa={tariffa}
+            contratto={contratto}
+          />
+        ) : (
           <>
-            <Text style={styles.sectionLabel}>Tariffa</Text>
+            <Text style={styles.sectionLabel}>Cliente</Text>
             <View style={styles.table}>
-              <Riga
-                label="Tariffa applicata"
-                value={`${fmtEuro(tariffa.importo)} ${tariffa.unita === "settimana" ? "alla settimana" : "al giorno"}`}
-                last={tariffa.costoConsegna == null && !tariffa.nota}
-              />
-              {tariffa.costoConsegna != null ? (
-                <Riga
-                  label="Costo consegna"
-                  value={fmtEuro(tariffa.costoConsegna)}
-                  last={!tariffa.nota}
-                />
-              ) : null}
-              {tariffa.nota ? <Riga label="Nota" value={tariffa.nota} last /> : null}
+              <Riga label="Nome e cognome" value={cliente.nome} />
+              <Riga label="Indirizzo" value={cliente.indirizzo} />
+              <Riga label="Telefono" value={cliente.telefono} last />
             </View>
+
+            <Text style={styles.sectionLabel}>Ausilio</Text>
+            <View style={styles.table}>
+              <View style={styles.codeRow} wrap={false}>
+                <Text style={styles.codeLabel}>Codice ausilio</Text>
+                <Text style={styles.codeValue}>{pdfText(dispositivo.codice)}</Text>
+              </View>
+              <Riga label="Categoria" value={dispositivo.categoria} />
+              {dispositivo.larghezza != null ? (
+                <Riga label="Larghezza seduta" value={`${dispositivo.larghezza} cm`} />
+              ) : null}
+              {inizioNoleggio ? <Riga label="A noleggio dal" value={inizioNoleggio} /> : null}
+              <Riga label={DATE_LABEL[tipo]} value={fmtDate(data)} last />
+            </View>
+
+            {/* Il verbale non riporta mai un totale calcolato: solo le tariffe
+                così come sono. La nota è testo libero (es. "+ 35€ materassino"),
+                mai sommata. */}
+            {tariffa ? (
+              <>
+                <Text style={styles.sectionLabel}>Tariffa</Text>
+                <View style={styles.table}>
+                  <Riga
+                    label="Tariffa applicata"
+                    value={`${fmtEuro(tariffa.importo)} ${tariffa.unita === "settimana" ? "alla settimana" : "al giorno"}`}
+                    last={tariffa.costoConsegna == null && !tariffa.nota}
+                  />
+                  {tariffa.costoConsegna != null ? (
+                    <Riga
+                      label="Costo consegna"
+                      value={fmtEuro(tariffa.costoConsegna)}
+                      last={!tariffa.nota}
+                    />
+                  ) : null}
+                  {tariffa.nota ? <Riga label="Nota" value={tariffa.nota} last /> : null}
+                </View>
+              </>
+            ) : null}
           </>
+        )}
+
+        {note.trim() || tipo === "restituzione" ? (
+          <View style={styles.noteBox}>
+            <Text style={styles.noteLabel}>Note</Text>
+            <Text style={styles.noteText}>{pdfText(note) || " "}</Text>
+          </View>
         ) : null}
 
-        <View style={styles.noteBox}>
-          <Text style={styles.noteLabel}>Note</Text>
-          <Text style={styles.noteText}>{pdfText(note) || " "}</Text>
+        {tipo === "consegna" ? <Clausole righe={clausole} /> : null}
+
+        <View wrap={false}>
+          {tipo === "consegna" ? (
+            <Text style={styles.statement}>
+              Il/la sottoscritto/a dichiara sotto la propria responsabilità che le notizie fornite sul presente
+              modulo sono complete e veritiere.
+            </Text>
+          ) : null}
+          <View style={styles.signatureRow}>
+            <Firma
+              label={tipo === "consegna" ? "Firma cliente/utilizzatore" : "Firma cliente"}
+              src={immagineIncorporata(firmaClienteUrl)}
+            />
+            <Firma
+              label={tipo === "consegna" ? "Firma del noleggiatore" : "Firma operatore"}
+              src={immagineIncorporata(firmaOperatoreUrl)}
+            />
+          </View>
         </View>
 
-        {tipo === "consegna" ? <Clausole testo={settings.condizioniGenerali} /> : null}
-
-        <View style={styles.signatureRow} wrap={false}>
-          <Firma label="Firma cliente" src={immagineIncorporata(firmaClienteUrl)} />
-          <Firma label="Firma operatore" src={immagineIncorporata(firmaOperatoreUrl)} />
-        </View>
+        {tipo === "consegna" && approvazione ? (
+          <View wrap={false}>
+            <Text style={styles.statement}>{pdfText(approvazione)}</Text>
+            <View style={styles.signatureRow}>
+              <Firma label="Firma cliente/utilizzatore" src={immagineIncorporata(firmaClausoleUrl)} />
+            </View>
+          </View>
+        ) : null}
 
         <Text style={styles.privacy}>{pdfText(settings.informativaPrivacy)}</Text>
 
