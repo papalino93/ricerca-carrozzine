@@ -169,6 +169,7 @@ export default function ReceptionPage() {
           <Link href="/admin/fascicoli/nuovo" prefetch={false}>+ Nuova fascicolazione</Link>
           <Link href="/admin/fascicoli" prefetch={false}>Fascicolazioni</Link>
           <Link href="/admin/registro" prefetch={false}>Registro</Link>
+          <Link href="/guida" prefetch={false}>Guida</Link>
         </nav>
 
         <Suspense fallback={<AttesaTenereDOcchio />}>

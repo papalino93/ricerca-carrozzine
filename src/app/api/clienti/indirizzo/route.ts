@@ -7,7 +7,7 @@ export const runtime = "nodejs";
 
 /** L'indirizzo di UN cliente, chiesto quando lo si sceglie: l'elenco dei
  * suggerimenti porta nel browser solo nomi e telefoni. Con ?contratto=1 anche
- * nascita e codice fiscale, che servono solo a compilare il contratto. */
+ * nascita, codice fiscale e privacy, che servono solo per il contratto. */
 export async function GET(req: NextRequest) {
   const unauthorized = await requireBasicAuth(req);
   if (unauthorized) return unauthorized;
@@ -26,6 +26,7 @@ export async function GET(req: NextRequest) {
             luogoNascita: c?.luogoNascita ?? "",
             dataNascita: c?.dataNascita ?? "",
             codiceFiscale: c?.codiceFiscale ?? "",
+            privacy: c ? { privacyFirmata: c.privacyFirmata, promoWhatsapp: c.promoWhatsapp } : null,
           }
         : {}),
     });

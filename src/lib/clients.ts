@@ -1,6 +1,7 @@
 import "server-only";
 import { appendRow, readSheet, writeSheet } from "./sheets";
 import { nextNumeroFidelity } from "./counter";
+import { isIsoDay, todayIso } from "./dates";
 import { parseNumero } from "./importo";
 import { pulisciCodiceFiscale } from "./codice-fiscale";
 import {
@@ -47,6 +48,11 @@ export interface ClientRecord {
    * precedenti in quelle posizioni esatte, spostarle romperebbe tutta
    * l'anagrafica esistente. */
   codiceFiscale: string | null;
+  /** Giorno (ISO) in cui ha firmato il foglio privacy, null se non l'ha
+   * ancora fatto: decide se il foglio esce insieme a contratti e commesse. */
+  privacyFirmata: string | null;
+  /** Consenso facoltativo alle promozioni su WhatsApp; null = mai chiesto. */
+  promoWhatsapp: boolean | null;
 }
 
 /** Via, CAP e città raccolti al momento del noleggio. */
@@ -77,6 +83,8 @@ const HEADER = [
   "Categoria",
   "Punti",
   "CodiceFiscale",
+  "PrivacyFirmata",
+  "PromoWhatsapp",
 ];
 
 function toClient(row: string[]): ClientRecord {
@@ -100,6 +108,8 @@ function toClient(row: string[]): ClientRecord {
     categoria,
     punti,
     codiceFiscale,
+    privacyFirmata,
+    promoWhatsapp,
   ] = row;
   return {
     nome: nome ?? "",
@@ -127,6 +137,8 @@ function toClient(row: string[]): ClientRecord {
     // che poi resta perso per sempre alla prima riscrittura del foglio.
     punti: parseNumero(punti) ?? 0,
     codiceFiscale: codiceFiscale || null,
+    privacyFirmata: parseDataIso(privacyFirmata) ?? null,
+    promoWhatsapp: promoWhatsapp ? /^s/i.test(promoWhatsapp.trim()) : null,
   };
 }
 
@@ -151,6 +163,8 @@ function toRow(c: ClientRecord): string[] {
     c.categoria ?? "",
     String(c.punti),
     c.codiceFiscale ?? "",
+    c.privacyFirmata ?? "",
+    c.promoWhatsapp == null ? "" : c.promoWhatsapp ? "Sì" : "No",
   ];
 }
 
@@ -275,6 +289,8 @@ export function EMPTY_CLIENT_TEMPLATE(nome: string, codiceFiscale: string | null
     categoria: null,
     punti: 0,
     codiceFiscale,
+    privacyFirmata: null,
+    promoWhatsapp: null,
   };
 }
 
@@ -412,6 +428,11 @@ export async function mergeClients(origine: string, destinazione: string): Promi
       unita.cellulare = doppia.telefono;
     }
     unita.punti += doppia.punti;
+    // Vale il foglio firmato per ultimo, con la scelta fatta su quello.
+    if ((doppia.privacyFirmata ?? "") > (unita.privacyFirmata ?? "")) {
+      unita.privacyFirmata = doppia.privacyFirmata;
+      unita.promoWhatsapp = doppia.promoWhatsapp;
+    }
     if ((doppia.ultimoNoleggio ?? "") > (unita.ultimoNoleggio ?? "")) {
       unita.ultimoNoleggio = doppia.ultimoNoleggio;
       unita.ultimoContratto = doppia.ultimoContratto;
@@ -420,6 +441,24 @@ export async function mergeClients(origine: string, destinazione: string): Promi
     clients.splice(da, 1);
     await saveClients(clients);
     return unita;
+  });
+}
+
+/** Segna (o toglie, con `firmata` null) il foglio privacy firmato. */
+export async function segnaPrivacy(nome: string, firmata: unknown, promoWhatsapp: unknown): Promise<ClientRecord> {
+  if (firmata !== null && (typeof firmata !== "string" || !isIsoDay(firmata) || firmata > todayIso())) {
+    throw new ClientiError("Indica il giorno in cui il cliente ha firmato (non nel futuro)");
+  }
+  return inFila(async () => {
+    const clients = await readClients();
+    const idx = trovaOErrore(clients, nome);
+    clients[idx] = {
+      ...clients[idx],
+      privacyFirmata: firmata,
+      promoWhatsapp: firmata ? promoWhatsapp === true : null,
+    };
+    await saveClients(clients);
+    return clients[idx];
   });
 }
 

@@ -743,7 +743,10 @@ a.watch-head:hover .watch-label {
     gap: 6px;
   }
 
+  /* Due per riga, larghe uguali: la quarta non resta sola a capo. */
   .home-shortcuts a {
+    flex: 1 1 40%;
+    text-align: center;
     padding: 13px 9px;
     font-size: 12.5px;
     letter-spacing: -0.01em;

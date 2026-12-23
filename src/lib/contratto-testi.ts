@@ -42,13 +42,15 @@ export function dividiClausole(testo: string): { clausole: string[]; approvazion
   };
 }
 
-/** Informativa stampata su contratti e commesse: riprende quella del negozio,
- * con i dati attuali della società e le finalità di noleggi e vendite. */
-export const INFORMATIVA_PRIVACY_CONTRATTI = [
-  "Informativa sul trattamento dei dati personali (artt. 13 e 14 del Regolamento UE 2016/679).",
-  "Titolare del trattamento: Medical Center S.r.l., Via di Scandicci 55/B-C-D, 50018 Scandicci (FI), in persona della legale rappresentante Claudia Amulfi; email medicalcenter.scandicci@gmail.com, tel. 055 254170.",
-  "Dati e finalità: i dati anagrafici e di contatto, quelli del noleggio o dell'ordine e la firma sono trattati per eseguire il contratto e per i relativi obblighi amministrativi e fiscali. Il tipo di articolo può rivelare, anche indirettamente, informazioni sullo stato di salute: sono trattate solo per le stesse finalità.",
-  "Comunicazione: i dati non vengono diffusi. Possono essere comunicati, per le sole finalità indicate, a chi collabora con Medical Center per le procedure amministrative e fiscali e ai fornitori dei servizi informatici usati per conservarli, alcuni dei quali li trattano negli Stati Uniti con le garanzie previste dal Regolamento.",
-  "Conservazione: 10 anni per i dati di rilievo fiscale, salvo tempi più lunghi in caso di procedure, accertamenti o contestazioni in corso.",
-  "Diritti: l'interessato può chiedere accesso, copia, rettifica, cancellazione, limitazione, opposizione e portabilità dei propri dati scrivendo al Titolare, che risponde entro 1 mese, e può proporre reclamo al Garante per la protezione dei dati personali. Senza i dati richiesti non è possibile fornire il servizio.",
+/** Testo del foglio privacy che il cliente firma una volta sola: riprende
+ * l'informativa del negozio, con i dati attuali della società. */
+export const INFORMATIVA_PRIVACY_CLIENTI = [
+  "Informativa sul trattamento dei dati personali, comuni e particolari (artt. 13 e 14 del Regolamento UE 2016/679).",
+  "1. Titolare del trattamento: Medical Center S.r.l., Via di Scandicci 55/B-C-D, 50018 Scandicci (FI), in persona della legale rappresentante Claudia Amulfi; email medicalcenter.scandicci@gmail.com, tel. 055 254170.",
+  "2. Dati e finalità: i dati anagrafici, di contatto e quelli relativi a noleggi, commesse, acquisti e tessera fedeltà sono trattati per fornire i prodotti e i servizi richiesti e per i relativi obblighi amministrativi e fiscali. I dati che possono rivelare lo stato di salute, anche solo per il tipo di ausilio, sono trattati con il consenso dell'interessato e soltanto per queste finalità, compresa la realizzazione di dispositivi ortopedici.",
+  "3. Come La contattiamo: per avvisi su noleggi, scadenze, ordini e ritiri possiamo usare telefono, email o WhatsApp. Promozioni e novità su WhatsApp, anche tramite il canale di Medical Center, sono inviate solo con il consenso facoltativo qui sotto, che può essere revocato in ogni momento. WhatsApp è un servizio di Meta, che tratta i dati secondo la propria informativa.",
+  "4. A chi possono essere comunicati: i dati non vengono diffusi. Possono riceverli, per le sole finalità indicate, chi collabora con Medical Center per le procedure amministrative e fiscali, gli enti competenti nei casi previsti dalle norme e i fornitori dei servizi informatici usati per conservarli, alcuni dei quali li trattano negli Stati Uniti con le garanzie previste dal Regolamento.",
+  "5. Conservazione: 10 anni per i dati di rilievo fiscale e 5 anni per la fascicolazione tecnica dei dispositivi, salvo tempi più lunghi in caso di procedure, accertamenti o contestazioni. Per le promozioni, fino alla revoca del consenso.",
+  "6. Diritti: l'interessato può chiedere accesso, copia, rettifica, cancellazione, limitazione, opposizione e portabilità dei dati, e revocare i consensi, scrivendo al Titolare, che risponde entro 1 mese. Può proporre reclamo al Garante per la protezione dei dati personali.",
+  "7. Se il consenso manca: senza i dati necessari e senza il primo consenso non è possibile fornire i servizi richiesti, salvo urgenze. Il rifiuto delle promozioni non ha conseguenze. Per minori o persone sotto tutela firma chi ne ha la rappresentanza legale.",
 ].join("\n");

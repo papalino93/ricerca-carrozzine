@@ -6,6 +6,7 @@ import { parseNumero } from "@/lib/importo";
 import { fmtEuro } from "@/lib/tariffe-types";
 import { pdfText } from "./pdf-text";
 import { LogoMedicalCenter } from "./logo";
+import { PaginaPrivacy, rigaPrivacy, type StatoPrivacy } from "./PrivacyDocument";
 
 const INK = "#17301b";
 const INK_SOFT = "#5c6b5e";
@@ -71,6 +72,7 @@ export interface VerbaleDocumentProps {
   /** Seconda firma del cliente, per le clausole da approvare a parte. */
   firmaClausoleUrl?: string | null;
   contratto?: DatiContratto | null;
+  privacy: StatoPrivacy;
 }
 
 const styles = StyleSheet.create({
@@ -483,6 +485,7 @@ export function VerbaleDocument({
   firmaOperatoreUrl,
   firmaClausoleUrl,
   contratto,
+  privacy,
 }: VerbaleDocumentProps) {
   const { clausole, approvazione } = dividiClausole(settings.condizioniGenerali);
   const inizioNoleggio =
@@ -622,7 +625,9 @@ export function VerbaleDocument({
           </View>
         ) : null}
 
-        <Text style={styles.privacy}>{pdfText(settings.informativaPrivacy)}</Text>
+        {tipo === "consegna" || privacy.firmata ? (
+          <Text style={styles.privacy}>{rigaPrivacy(privacy)}</Text>
+        ) : null}
 
         <View style={styles.footer} fixed>
           <Text>
@@ -632,9 +637,10 @@ export function VerbaleDocument({
                 .join(" · ")
             )}
           </Text>
-          <Text render={({ pageNumber, totalPages }) => `Pagina ${pageNumber} di ${totalPages}`} />
+          <Text render={({ subPageNumber, subPageTotalPages }) => `Pagina ${subPageNumber} di ${subPageTotalPages}`} />
         </View>
       </Page>
+      {tipo === "consegna" && privacy.foglio ? <PaginaPrivacy settings={settings} cliente={privacy.foglio} /> : null}
     </Document>
   );
 }

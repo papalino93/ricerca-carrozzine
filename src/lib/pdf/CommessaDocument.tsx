@@ -1,6 +1,7 @@
 import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import type { CompanySettings } from "@/lib/settings";
 import { LogoMedicalCenter } from "./logo";
+import { PaginaPrivacy, rigaPrivacy, type StatoPrivacy } from "./PrivacyDocument";
 import type { CommessaRecord } from "@/lib/commesse-types";
 import { COMMESSA_STATUS_LABEL } from "@/lib/commesse-types";
 import { fmtDate, fmtEuro } from "@/lib/commesse-form";
@@ -13,6 +14,7 @@ const LINE = "#e1e7df";
 export interface CommessaDocumentProps {
   settings: CompanySettings;
   commessa: CommessaRecord;
+  privacy: StatoPrivacy;
 }
 
 const styles = StyleSheet.create({
@@ -44,11 +46,6 @@ const styles = StyleSheet.create({
   noteBox: { marginTop: 14, borderWidth: 1, borderColor: ACCENT, borderRadius: 4, padding: 10 },
   noteLabel: { fontSize: 9, fontWeight: 700, color: ACCENT, textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 4 },
   noteText: { fontSize: 10, color: INK, lineHeight: 1.4 },
-  signatureRow: { flexDirection: "row", justifyContent: "flex-end" },
-  signatureBlock: { width: "50%" },
-  // Lo spazio per firmare sta sopra la riga, la didascalia subito sotto.
-  signatureLine: { borderBottomWidth: 1, borderBottomColor: INK, marginBottom: 5, height: 52 },
-  signatureLabel: { fontSize: 9, color: INK_SOFT, textAlign: "center" },
   pageNumber: { position: "absolute", bottom: 22, left: 48, right: 48, fontSize: 8, color: INK_SOFT, textAlign: "center" },
   conditions: { marginTop: 24, fontSize: 7.5, color: INK_SOFT, lineHeight: 1.4 },
 });
@@ -74,7 +71,7 @@ function stampabile(testo: string | null): string {
     .join("");
 }
 
-export function CommessaDocument({ settings, commessa: c }: CommessaDocumentProps) {
+export function CommessaDocument({ settings, commessa: c, privacy }: CommessaDocumentProps) {
   const extra = [
     c.richiestaMedica && "Prescrizione medica",
     c.documentazione && "Documentazione",
@@ -182,26 +179,17 @@ export function CommessaDocument({ settings, commessa: c }: CommessaDocumentProp
           </View>
         ) : null}
 
-        {/* Informativa e firma restano sulla stessa pagina: una firma da
-            sola in cima al secondo foglio non dice a cosa si riferisce. */}
-        <View wrap={false}>
-          <Text style={styles.conditions}>{stampabile(settings.informativaPrivacy)}</Text>
-          <View style={styles.signatureRow}>
-            <View style={styles.signatureBlock}>
-              <View style={styles.signatureLine} />
-              <Text style={styles.signatureLabel}>Firma per presa visione dell&apos;informativa privacy</Text>
-            </View>
-          </View>
-        </View>
+        <Text style={styles.conditions}>{rigaPrivacy(privacy)}</Text>
 
         <Text
           style={styles.pageNumber}
           fixed
-          render={({ pageNumber, totalPages }) =>
-            totalPages > 1 ? `Scheda commessa n. ${c.numero} · pagina ${pageNumber} di ${totalPages}` : ""
+          render={({ subPageNumber, subPageTotalPages }) =>
+            subPageTotalPages > 1 ? `Scheda commessa n. ${c.numero} · pagina ${subPageNumber} di ${subPageTotalPages}` : ""
           }
         />
       </Page>
+      {privacy.foglio ? <PaginaPrivacy settings={settings} cliente={privacy.foglio} /> : null}
     </Document>
   );
 }

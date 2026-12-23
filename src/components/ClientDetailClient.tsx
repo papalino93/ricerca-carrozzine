@@ -23,6 +23,7 @@ import { Campo, ClientFields, clientFormToPatch, type ClientForm } from "./Clien
 import { useConfirm } from "./ConfirmDialog";
 import { IconModifica } from "./ReceptionIcons";
 import { Toast } from "./Toast";
+import { PrivacyCliente } from "./PrivacyCliente";
 import "@/app/styles/clienti.css";
 
 const TABS = ["panoramica", "storico", "commesse", "fascicoli", "fidelity"] as const;
@@ -555,6 +556,16 @@ export function ClientDetailClient({
                   </ul>
                 ) : null}
               </section>
+            ) : null}
+
+            {!editing ? (
+              <PrivacyCliente
+                key={client.privacyFirmata ?? "manca"}
+                nome={client.nome}
+                stato={client}
+                onChange={(p) => setClient((c) => ({ ...c, ...p }))}
+                avviso="Il foglio da firmare esce insieme al prossimo contratto o alla prossima commessa. Quando il cliente l'ha firmato, segnalo qui."
+              />
             ) : null}
 
             <section className="panel cli-anagrafica" ref={anagraficaRef}>

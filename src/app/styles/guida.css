@@ -1,0 +1,162 @@
+/* Guida e domande frequenti (/guida). */
+.guida {
+  max-width: 760px;
+}
+
+.guida-cerca .searchbox {
+  font-size: 16px;
+}
+
+.guida-indice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 0;
+}
+
+.guida-indice a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.guida-indice a:hover {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.guida-capitolo {
+  margin-top: 30px;
+}
+
+.guida-capitolo,
+.guida details {
+  /* La barra in alto resta agganciata: senza questo coprirebbe il titolo. */
+  scroll-margin-top: 96px;
+}
+
+.guida-capitolo h2 {
+  margin: 0 0 10px;
+  font-size: 19px;
+  font-weight: 700;
+}
+
+.guida details {
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.guida summary {
+  position: relative;
+  padding: 15px 46px 15px 18px;
+  border-radius: 14px;
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  list-style: none;
+  cursor: pointer;
+}
+
+.guida summary::-webkit-details-marker {
+  display: none;
+}
+
+.guida summary::after {
+  content: "";
+  position: absolute;
+  top: 21px;
+  right: 20px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--ink-soft);
+  border-bottom: 2px solid var(--ink-soft);
+  transform: rotate(45deg);
+}
+
+.guida details[open] summary::after {
+  top: 25px;
+  transform: rotate(-135deg);
+}
+
+.guida summary:hover {
+  color: var(--accent-ink);
+}
+
+.guida summary:focus-visible,
+.guida-indice a:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.guida-corpo {
+  padding: 0 18px 18px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.guida-corpo p {
+  margin: 0;
+}
+
+.guida-corpo ol {
+  margin: 0;
+  padding-left: 22px;
+  list-style: decimal;
+}
+
+.guida-corpo li {
+  padding-left: 4px;
+}
+
+.guida-corpo li + li {
+  margin-top: 8px;
+}
+
+.guida-corpo li::marker {
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.guida-corpo .guida-nota {
+  margin-top: 12px;
+  color: var(--ink-soft);
+}
+
+.guida-corpo .btn {
+  margin-top: 14px;
+}
+
+.guida-vuota {
+  margin-top: 24px;
+}
+
+.guida-vuota p {
+  margin: 0 0 12px;
+}
+
+@media print {
+  .guida {
+    max-width: none;
+  }
+
+  .guida-cerca,
+  .guida-indice,
+  .guida-corpo .btn,
+  .guida summary::after {
+    display: none;
+  }
+
+  .guida details {
+    break-inside: avoid;
+  }
+}

@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import type { Device } from "@/lib/device-types";
 import type { DocumentoTipo } from "@/lib/pdf/VerbaleDocument";
 import { calcolaTotale, fmtEuro } from "@/lib/tariffe-types";
+import { PrivacyCliente, type StatoPrivacyCliente } from "./PrivacyCliente";
 import { SignaturePad } from "./SignaturePad";
 import { networkErrorMessage, readJson } from "@/lib/fetch-json";
 import { todayIso } from "@/lib/dates";
@@ -105,6 +106,8 @@ export function DocumentPanel({ device, onClose, forcedTipo, conferma }: Documen
   const [clienteIndirizzo, setClienteIndirizzo] = useState<string | null>(null);
   const [rientro, setRientro] = useState(device.alPrevisto ?? "");
   const [contratto, setContratto] = useState(CONTRATTO_VUOTO);
+  // null finché non si sa (o se il cliente non è in anagrafica).
+  const [privacy, setPrivacy] = useState<StatoPrivacyCliente | null>(null);
   const scriviContratto = (campo: keyof typeof CONTRATTO_VUOTO, valore: string) =>
     setContratto((prev) => ({ ...prev, [campo]: valore }));
   // Parte VUOTO di proposito. La nota della scheda è un'annotazione interna
@@ -155,6 +158,7 @@ export function DocumentPanel({ device, onClose, forcedTipo, conferma }: Documen
       .then((body) => {
         if (!vivo || !body) return;
         setClienteIndirizzo((v) => v ?? body.completo);
+        setPrivacy(body.privacy ?? null);
         // Quello già scritto a mano nel frattempo resta com'è.
         setContratto((v) => ({
           ...v,
@@ -203,6 +207,9 @@ export function DocumentPanel({ device, onClose, forcedTipo, conferma }: Documen
       ? {
           firmaClausole: driveConfigured ? firmaClausole : null,
           contratto: { ...contratto, al: rientro },
+          // Il server la rilegge dalla scheda: qui serve solo a rifare il PDF,
+          // senza più il foglio in coda, appena la si segna come firmata.
+          privacyFirmata: privacy?.privacyFirmata ?? null,
         }
       : {}),
   });
@@ -408,6 +415,20 @@ export function DocumentPanel({ device, onClose, forcedTipo, conferma }: Documen
             </div>
           </div>
         </div>
+
+        {tipo === "consegna" && privacy && device.cliente && clienteNome.trim() === device.cliente ? (
+          <PrivacyCliente
+            key={privacy.privacyFirmata ?? "manca"}
+            nome={device.cliente}
+            stato={privacy}
+            onChange={setPrivacy}
+            avviso={
+              firmato
+                ? "Con la firma sullo schermo il foglio privacy va stampato a parte. Quando il cliente l'ha firmato, segnalo qui."
+                : "Il foglio da firmare esce insieme al contratto. Quando il cliente l'ha firmato, segnalo qui: non verrà più richiesto."
+            }
+          />
+        ) : null}
 
         <div className="doc-type-tabs">
           {(["consegna", "restituzione"] as const).map((t) => (

@@ -11,6 +11,7 @@ import {
   IconCommessa,
   IconFascicoli,
   IconFidelity,
+  IconGuida,
   IconImpostazioni,
   IconMagazzino,
   IconMenu,
@@ -135,6 +136,12 @@ export function AdminSidebar() {
                 <IconImpostazioni />
               </span>
               Impostazioni
+            </Link>
+            <Link href="/guida" className="admin-sidebar-link muted" onClick={() => setOpen(false)}>
+              <span className="admin-sidebar-icon" aria-hidden="true">
+                <IconGuida />
+              </span>
+              Guida
             </Link>
             <LogoutButton
               className="admin-sidebar-link muted admin-sidebar-logout"

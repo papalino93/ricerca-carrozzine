@@ -209,6 +209,16 @@ export function IconDocumento() {
   );
 }
 
+export function IconGuida() {
+  return (
+    <svg viewBox="0 0 24 24" {...SHARED}>
+      <circle cx="12" cy="12" r="9.2" />
+      <path d="M9.4 9.4a2.7 2.7 0 1 1 3.9 2.5c-.9.4-1.3 1-1.3 2" />
+      <line x1="12" y1="17" x2="12" y2="17.01" />
+    </svg>
+  );
+}
+
 export function IconMenu() {
   return (
     <svg viewBox="0 0 24 24" {...SHARED}>

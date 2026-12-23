@@ -341,7 +341,7 @@ export function SettingsClient({
 
             <Riquadro
               titolo="Testi legali sui documenti"
-              descrizione="Stampati in piccolo sui contratti di noleggio e, per la privacy, sulle commesse. Falli rivedere da un legale o consulente: in particolare i tempi di conservazione dei dati e le informazioni sulla salute che un ausilio può far emergere."
+              descrizione="Le clausole si stampano sui contratti di noleggio. La privacy va sul foglio che ogni cliente firma una volta sola. Falli rivedere da un legale o consulente: in particolare i tempi di conservazione dei dati e le informazioni sulla salute che un ausilio può far emergere."
               {...comuni(TESTI)}
             >
               <TestoLegale
@@ -354,6 +354,7 @@ export function SettingsClient({
               <TestoLegale
                 id="imp-privacy"
                 etichetta="Informativa privacy"
+                aiuto="Un paragrafo per riga. I due consensi (dati e promozioni su WhatsApp) e la firma si aggiungono da soli."
                 valore={bozza.informativaPrivacy}
                 onChange={(v) => scrivi("informativaPrivacy", v)}
               />

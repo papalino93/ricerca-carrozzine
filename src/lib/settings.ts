@@ -1,5 +1,5 @@
 import "server-only";
-import { CONTRATTO_NOLEGGIO, INFORMATIVA_PRIVACY_CONTRATTI } from "./contratto-testi";
+import { CONTRATTO_NOLEGGIO, INFORMATIVA_PRIVACY_CLIENTI } from "./contratto-testi";
 import { allineaColonne } from "./colonne";
 import { DatiNonValidi, rigaDiTesto } from "./impostazioni-validazione";
 import { parseNumero } from "./importo";
@@ -64,7 +64,7 @@ const eProvvisorio = (testo: string) =>
   (testo.startsWith("Il sottoscritto dichiara di aver ricevuto in noleggio") ||
     testo.startsWith("Informativa privacy (art. 13 Regolamento UE 2016/679). Titolare"));
 
-export const DEFAULT_INFORMATIVA_PRIVACY = INFORMATIVA_PRIVACY_CONTRATTI;
+export const DEFAULT_INFORMATIVA_PRIVACY = INFORMATIVA_PRIVACY_CLIENTI;
 
 const DEFAULT_PUNTI_PER_EURO = 1;
 const DEFAULT_SOGLIA_PREMIO_PUNTI = 500;

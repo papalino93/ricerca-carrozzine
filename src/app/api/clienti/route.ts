@@ -11,6 +11,7 @@ import {
   deleteClient,
   mergeClients,
   pulisciAnagrafica,
+  segnaPrivacy,
   updateClientAnagrafica,
 } from "@/lib/clients";
 import { findClientIndex, type AnagraficaPatch } from "@/lib/client-names";
@@ -105,7 +106,10 @@ export async function POST(req: NextRequest) {
 
 interface PatchBody {
   nome: string;
-  azione: "tessera" | "anagrafica" | "unisci";
+  azione: "tessera" | "anagrafica" | "unisci" | "privacy";
+  /** Giorno della firma ("privacy"), null se non è firmata. */
+  firmata: string | null;
+  promoWhatsapp: boolean;
   delta: number;
   patch: AnagraficaPatch;
   /** Nuovo nome, se l'operatore corregge un refuso: rinomina la riga
@@ -156,6 +160,15 @@ export async function PATCH(req: NextRequest) {
           oggetto: `Cliente ${nuovoNome ?? nome}`,
           dettaglio: nuovoNome ? "Nome corretto" : undefined,
           accorpa: true,
+        });
+        return NextResponse.json({ client });
+      }
+
+      case "privacy": {
+        const client = await segnaPrivacy(nome, body.firmata ?? null, body.promoWhatsapp);
+        registraAttivita(req, {
+          azione: client.privacyFirmata ? "Privacy segnata come firmata" : "Privacy segnata come non firmata",
+          oggetto: `Cliente ${client.nome}`,
         });
         return NextResponse.json({ client });
       }

@@ -8,7 +8,7 @@ import { appendDocumentLog } from "@/lib/documentLog";
 import { isDriveConfigured, uploadSignedDocument } from "@/lib/drive";
 import { todayIso } from "@/lib/dates";
 import { findClientIndex, indirizzoCompleto } from "@/lib/client-names";
-import { listClients } from "@/lib/clients";
+import { listClients, type ClientRecord } from "@/lib/clients";
 import { nomeFileDocumento } from "@/lib/noleggi-ui";
 
 export const runtime = "nodejs";
@@ -58,20 +58,28 @@ function troppoLungo(body: DocumentoRequestBody): boolean {
   );
 }
 
-async function indirizzoCliente(body: DocumentoRequestBody): Promise<string> {
-  if (body.cliente?.indirizzo != null) return body.cliente.indirizzo;
-  if (!body.cliente?.nome) return "";
-  try {
-    const clienti = await listClients();
-    const c = clienti[findClientIndex(clienti, body.cliente.nome)];
-    return c ? indirizzoCompleto(c) : "";
-  } catch {
-    // Resta la riga vuota da completare a penna.
-    return "";
-  }
+/** La scheda del cliente, per l'indirizzo e la privacy. Se l'anagrafica non
+ * risponde il documento esce lo stesso, con le righe da completare a penna. */
+async function schedaCliente(body: DocumentoRequestBody): Promise<ClientRecord | null> {
+  if (!body.cliente?.nome) return null;
+  const clienti = await listClients().catch(() => []);
+  return clienti[findClientIndex(clienti, body.cliente.nome)] ?? null;
 }
 
-function buildDocument(body: DocumentoRequestBody, settings: CompanySettings, indirizzo: string) {
+/** Nascita e codice fiscale scritti nel pannello ma non ancora in scheda: sul
+ * foglio privacy non devono mancare se sul contratto ci sono. */
+function datiScritti({ contratto }: DocumentoRequestBody): Partial<ClientRecord> {
+  return Object.fromEntries(
+    (["luogoNascita", "dataNascita", "codiceFiscale"] as const).flatMap((k) => (contratto?.[k] ? [[k, contratto[k]]] : []))
+  );
+}
+
+function buildDocument(body: DocumentoRequestBody, settings: CompanySettings, scheda: ClientRecord | null) {
+  const indirizzo = body.cliente?.indirizzo ?? (scheda ? indirizzoCompleto(scheda) : "");
+  // Un contratto firmato sullo schermo va archiviato così com'è: il foglio
+  // privacy, che si firma a penna, in quel caso si stampa a parte.
+  const suSchermo = Boolean(body.firmaCliente || body.firmaOperatore || body.firmaClausole);
+  const foglio = scheda && !scheda.privacyFirmata && !suSchermo ? { ...scheda, ...datiScritti(body) } : null;
   return (
     <VerbaleDocument
       tipo={body.tipo}
@@ -86,6 +94,7 @@ function buildDocument(body: DocumentoRequestBody, settings: CompanySettings, in
       firmaOperatoreUrl={body.firmaOperatore ?? null}
       firmaClausoleUrl={body.firmaClausole ?? null}
       contratto={body.contratto ?? null}
+      privacy={{ firmata: scheda?.privacyFirmata ?? null, foglio }}
     />
   );
 }
@@ -116,9 +125,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Testo o firma troppo grandi: accorcia le note o rifai la firma." }, { status: 413 });
     }
 
-    const [settings, indirizzo] = await Promise.all([getSettings(), indirizzoCliente(body)]);
+    const [settings, scheda] = await Promise.all([getSettings(), schedaCliente(body)]);
 
-    const buffer = await renderToBuffer(buildDocument(body, settings, indirizzo));
+    const buffer = await renderToBuffer(buildDocument(body, settings, scheda));
     const filename = nomeFileDocumento(body.tipo, body.numeroContratto, body.dispositivo.codice);
 
     // Firmato E Drive configurato: lo carichiamo anche lì, così resta
