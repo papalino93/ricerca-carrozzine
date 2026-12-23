@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyCredentials } from "@/lib/basic-auth";
 import { readSessionToken, SESSION_COOKIE } from "@/lib/session";
+import { registraAttivita } from "@/lib/attivita";
 import { disableTwoFactor } from "@/lib/twofactor";
 
 export const runtime = "nodejs";
@@ -34,6 +35,7 @@ export async function POST(req: NextRequest) {
 
   try {
     await disableTwoFactor(session.username);
+    registraAttivita(req, { azione: "2FA disattivata", oggetto: `Utente ${session.username}` });
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });

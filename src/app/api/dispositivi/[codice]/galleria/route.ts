@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import { addDevicePhoto, listDevicePhotos, removeDevicePhoto } from "@/lib/photos";
 import { imageToDataUri } from "@/lib/image-to-data-uri";
 
@@ -49,6 +50,7 @@ export async function POST(
       tipo: typeof tipo === "string" ? tipo : "",
       immagine: dataUri,
     });
+    registraAttivita(req, { azione: "Foto aggiunta", oggetto: `Ausilio ${codice}` });
     return NextResponse.json({ photos });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 400 });
@@ -69,6 +71,7 @@ export async function DELETE(
       return NextResponse.json({ error: "Id foto obbligatorio" }, { status: 400 });
     }
     const photos = await removeDevicePhoto(codice, id);
+    registraAttivita(req, { azione: "Foto eliminata", oggetto: `Ausilio ${codice}` });
     return NextResponse.json({ photos });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 400 });

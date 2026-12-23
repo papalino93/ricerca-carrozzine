@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readValidRecoveryToken } from "@/lib/recovery";
+import { registraAttivita } from "@/lib/attivita";
 import { setRecoveredPassword } from "@/lib/users";
 
 export async function POST(req: NextRequest) {
@@ -12,6 +13,7 @@ export async function POST(req: NextRequest) {
 
   try {
     await setRecoveredPassword(payload.username, body.password);
+    registraAttivita(req, { azione: "Password recuperata via email", chi: payload.username });
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error("Cambio password non riuscito:", error);

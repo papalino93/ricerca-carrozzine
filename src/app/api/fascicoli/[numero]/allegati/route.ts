@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import {
   addFascicoloAllegatoImmagine,
   addFascicoloAllegatoPdf,
@@ -62,6 +63,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ num
         nome: file.name,
         immagine: dataUri,
       });
+      registraAttivita(req, { azione: "Allegato aggiunto", oggetto: `Fascicolazione ${numero}` });
       return NextResponse.json({ allegati });
     }
 
@@ -85,6 +87,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ num
         driveUrl,
         driveFileId,
       });
+      registraAttivita(req, { azione: "Allegato aggiunto", oggetto: `Fascicolazione ${numero}` });
       return NextResponse.json({ allegati });
     }
 
@@ -105,6 +108,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ n
       return NextResponse.json({ error: "Id allegato obbligatorio" }, { status: 400 });
     }
     const allegati = await removeFascicoloAllegato(numero, id);
+    registraAttivita(req, { azione: "Allegato eliminato", oggetto: `Fascicolazione ${numero}` });
     return NextResponse.json({ allegati });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 400 });

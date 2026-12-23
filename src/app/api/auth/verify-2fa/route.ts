@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSessionToken, SESSION_COOKIE, SESSION_MAX_AGE } from "@/lib/session";
+import { registraAttivita } from "@/lib/attivita";
 import {
   createTrustedDeviceToken,
   PENDING_2FA_COOKIE,
@@ -94,6 +95,7 @@ export async function POST(req: NextRequest) {
   }
   attempts.delete(throttleKey);
 
+  registraAttivita(req, { azione: "Accesso", chi: pending.username, dettaglio: "Con codice 2FA" });
   const response = NextResponse.json({ ok: true });
   response.cookies.set(SESSION_COOKIE, createSessionToken(pending.username), {
     httpOnly: true,

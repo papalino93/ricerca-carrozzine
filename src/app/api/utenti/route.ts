@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import { addUser, listUsers, removeUser, resetPassword } from "@/lib/users";
 import { disableTwoFactor } from "@/lib/twofactor";
 
@@ -34,6 +35,7 @@ export async function POST(req: NextRequest) {
       password: string;
     };
     const users = await addUser(username, password);
+    registraAttivita(req, { azione: "Utente creato", oggetto: `Utente ${username.trim()}` });
     return NextResponse.json({ users });
   } catch (err) {
     return NextResponse.json(
@@ -53,6 +55,7 @@ export async function PATCH(req: NextRequest) {
       password: string;
     };
     const users = await resetPassword(username, password);
+    registraAttivita(req, { azione: "Password reimpostata", oggetto: `Utente ${username}` });
     return NextResponse.json({ users });
   } catch (err) {
     return NextResponse.json(
@@ -72,6 +75,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Username obbligatorio" }, { status: 400 });
     }
     const users = await removeUser(username);
+    registraAttivita(req, { azione: "Utente rimosso", oggetto: `Utente ${username}` });
     // Best-effort: se lo username venisse riassegnato in futuro a un'altra
     // persona, non deve ereditare il secret 2FA di chi non ha più accesso.
     await disableTwoFactor(username).catch(() => {});

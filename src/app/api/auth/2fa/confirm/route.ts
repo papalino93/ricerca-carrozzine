@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readSessionToken, SESSION_COOKIE } from "@/lib/session";
+import { registraAttivita } from "@/lib/attivita";
 import { verifyTotp } from "@/lib/totp";
 import { confirmTwoFactorSetup, readSetupToken, SETUP_2FA_COOKIE } from "@/lib/twofactor";
 
@@ -32,6 +33,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const backupCodes = await confirmTwoFactorSetup(session.username, setup.secret);
+    registraAttivita(req, { azione: "2FA attivata", oggetto: `Utente ${session.username}` });
     const response = NextResponse.json({ backupCodes });
     response.cookies.delete(SETUP_2FA_COOKIE);
     return response;

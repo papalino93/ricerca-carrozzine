@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import { createFascicolo, listFascicoli } from "@/lib/fascicoli";
 import type { FascicoloContenuto } from "@/lib/fascicoli-types";
 
@@ -47,6 +48,7 @@ export async function POST(req: NextRequest) {
       operatore: body.operatore ?? null,
       contenutoIniziale: body.contenutoIniziale,
     });
+    registraAttivita(req, { azione: "Fascicolazione creata", oggetto: `Fascicolazione ${fascicolo.numero}` });
     return NextResponse.json({ fascicolo });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 400 });

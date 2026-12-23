@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { getSettings, type CompanySettings } from "@/lib/settings";
 import { VerbaleDocument, type DocumentoTipo, type TariffaDocumento } from "@/lib/pdf/VerbaleDocument";
@@ -108,6 +109,12 @@ export async function POST(req: NextRequest) {
       // che nessuno se ne accorga).
       console.error("Registrazione documento non riuscita:", logErr);
     }
+
+    registraAttivita(req, {
+      azione: `Verbale di ${body.tipo} generato`,
+      oggetto: `Ausilio ${body.dispositivo.codice}`,
+      dettaglio: body.numeroContratto ? `Noleggio ${body.numeroContratto}` : undefined,
+    });
 
     const bytes = new Uint8Array(buffer);
     const headers: Record<string, string> = {

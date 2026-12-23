@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import { disableTwoFactor } from "@/lib/twofactor";
 
 export const runtime = "nodejs";
@@ -18,6 +19,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Username obbligatorio" }, { status: 400 });
     }
     await disableTwoFactor(username);
+    registraAttivita(req, { azione: "2FA disattivata", oggetto: `Utente ${username}` });
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });

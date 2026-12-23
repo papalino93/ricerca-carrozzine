@@ -48,6 +48,15 @@ export function IconFidelity() {
   );
 }
 
+export function IconAttivita() {
+  return (
+    <svg viewBox="0 0 24 24" {...SHARED}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7v5l3.2 2" />
+    </svg>
+  );
+}
+
 export function IconClienti() {
   return (
     <svg viewBox="0 0 24 24" {...SHARED}>

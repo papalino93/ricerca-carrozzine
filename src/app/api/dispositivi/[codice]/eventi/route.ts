@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import { rentDevice, returnDevice, sanitizeDevice, verifyDevice } from "@/lib/devices";
 import { listHistory } from "@/lib/history";
 import type { TariffaUnita } from "@/lib/tariffe-types";
@@ -18,6 +19,13 @@ interface EventoBody {
   notaTariffa?: string | null;
   notaNoleggio?: string | null;
 }
+
+const AZIONE_EVENTO: Record<EventoBody["tipo"], string> = {
+  noleggio: "Noleggio registrato",
+  restituzione: "Restituzione registrata",
+  sanificazione: "Sanificazione registrata",
+  verifica: "Verifica registrata",
+};
 
 // Riservata all'amministrazione: storico eventi di un dispositivo.
 export async function GET(
@@ -82,6 +90,7 @@ export async function POST(
         return NextResponse.json({ error: "Tipo evento non valido" }, { status: 400 });
     }
 
+    registraAttivita(req, { azione: AZIONE_EVENTO[body.tipo], oggetto: `Ausilio ${codice}` });
     return NextResponse.json({ devices });
   } catch (err) {
     return NextResponse.json(

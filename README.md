@@ -197,6 +197,24 @@ utente perde la password, chi ha accesso a Impostazioni azienda usa
 "Reimposta password" sulla riga di quell'utente per impostargliene una
 nuova da comunicargli direttamente.
 
+## Chi ha fatto cosa (registro attività)
+
+Amministrazione → **Chi ha fatto cosa** elenca ogni salvataggio, modifica,
+cancellazione e accesso, con l'account che l'ha eseguito. I dati stanno nella
+tab `Attivita` del foglio, creata da sola alla prima operazione.
+
+- Si registrano solo il tipo di operazione e il riferimento (numero, codice,
+  nome in anagrafica): mai il contenuto dei fascicoli, dati sanitari o contatti.
+- I salvataggi automatici ripetuti della stessa scheda diventano una riga sola
+  ogni 15 minuti circa.
+- Si conservano 12 mesi (massimo 5.000 righe): la pulizia gira con il backup
+  notturno, che non copia questa tab.
+- La consultazione delle schede non viene registrata, solo le modifiche.
+- Se Google non risponde, l'operazione va a buon fine lo stesso e la riga manca.
+
+Chi aggiunge una rotta che scrive dati deve chiamare `registraAttivita`
+(`src/lib/attivita.ts`) subito dopo l'operazione riuscita.
+
 ## Logo aziendale e foto dispositivi (nessuno storage esterno)
 
 Il logo caricato da **Impostazioni azienda** e la foto di ogni dispositivo
@@ -380,6 +398,7 @@ src/
     device-types.ts           tipi/costanti condivisi anche dai componenti client
     devices.ts, settings.ts   lettura/scrittura del foglio Google (solo server)
     history.ts                registro eventi (tab Storico, solo server)
+    attivita.ts               registro di chi ha fatto cosa (tab Attivita, solo server)
     users.ts                   utenti autorizzati aggiuntivi (tab Utenti, solo server)
     sheets.ts                 client Google Sheets (solo server, crea le tab mancanti)
     basic-auth.ts             verifica le credenziali (env oppure tab Utenti)

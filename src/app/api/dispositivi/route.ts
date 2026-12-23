@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import { deleteDevice, listDevices, upsertDevice, type Device } from "@/lib/devices";
 
 export const runtime = "nodejs";
@@ -38,6 +39,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Codice obbligatorio" }, { status: 400 });
     }
     const devices = await upsertDevice(body);
+    registraAttivita(req, { azione: "Ausilio salvato", oggetto: `Ausilio ${body.codice}`, accorpa: true });
     return NextResponse.json({ devices });
   } catch (err) {
     return NextResponse.json(
@@ -57,6 +59,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Codice obbligatorio" }, { status: 400 });
     }
     const devices = await deleteDevice(codice);
+    registraAttivita(req, { azione: "Ausilio eliminato", oggetto: `Ausilio ${codice}` });
     return NextResponse.json({ devices });
   } catch (err) {
     return NextResponse.json(

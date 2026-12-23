@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyCredentials } from "@/lib/basic-auth";
 import { createSessionToken, SESSION_COOKIE, SESSION_MAX_AGE } from "@/lib/session";
+import { registraAttivita } from "@/lib/attivita";
 import {
   createPendingTwoFactorToken,
   isTrustedDevice,
@@ -73,6 +74,7 @@ export async function POST(req: NextRequest) {
       path: "/",
       maxAge: SESSION_MAX_AGE,
     });
+    registraAttivita(req, { azione: "Accesso", chi: username });
     return response;
   } catch (err) {
     console.error("Creazione sessione non riuscita:", err);

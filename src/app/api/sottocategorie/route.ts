@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import {
   addSottocategoria,
   listSottocategorie,
@@ -77,6 +78,7 @@ export async function POST(req: NextRequest) {
     if (body.importo != null && body.importo > 0) {
       await syncTariffa(body.categoria, body.nome, body);
     }
+    registraAttivita(req, { azione: "Sottocategoria creata", oggetto: `${body.categoria} · ${body.nome}` });
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 400 });
@@ -103,6 +105,11 @@ export async function PATCH(req: NextRequest) {
       currentNome = cleanNuovo;
     }
     await syncTariffa(categoria, currentNome, body);
+    registraAttivita(req, {
+      azione: "Sottocategoria modificata",
+      oggetto: `${categoria} · ${currentNome}`,
+      dettaglio: currentNome !== nome ? `Prima: ${nome}` : undefined,
+    });
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 400 });
@@ -132,6 +139,7 @@ export async function DELETE(req: NextRequest) {
     // Non lasciare una tariffa "orfana" agganciata a una sottocategoria che
     // da Impostazioni risulta non esistere più.
     await removeTariffa(categoria, nome);
+    registraAttivita(req, { azione: "Sottocategoria eliminata", oggetto: `${categoria} · ${nome}` });
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });

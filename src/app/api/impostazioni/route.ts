@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import { getSettings, saveSettings, type CompanySettings } from "@/lib/settings";
 
 export const runtime = "nodejs";
@@ -29,6 +30,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as CompanySettings;
     await saveSettings(body);
+    registraAttivita(req, { azione: "Impostazioni modificate" });
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json(

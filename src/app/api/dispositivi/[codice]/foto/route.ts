@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import { setDevicePhoto } from "@/lib/devices";
 import { imageToDataUri } from "@/lib/image-to-data-uri";
 
@@ -30,6 +31,7 @@ export async function POST(
 
     const dataUri = await imageToDataUri(Buffer.from(await file.arrayBuffer()));
     const devices = await setDevicePhoto(codice, dataUri);
+    registraAttivita(req, { azione: "Foto principale cambiata", oggetto: `Ausilio ${codice}` });
     return NextResponse.json({ devices });
   } catch (err) {
     return NextResponse.json(
@@ -49,6 +51,7 @@ export async function DELETE(
   try {
     const { codice } = await params;
     const devices = await setDevicePhoto(codice, null);
+    registraAttivita(req, { azione: "Foto principale tolta", oggetto: `Ausilio ${codice}` });
     return NextResponse.json({ devices });
   } catch (err) {
     return NextResponse.json(

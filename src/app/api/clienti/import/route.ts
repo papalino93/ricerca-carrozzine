@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import { importClientsCsv, listClients } from "@/lib/clients";
 
 export const runtime = "nodejs";
@@ -20,6 +21,7 @@ export async function POST(req: NextRequest) {
     }
     const csvText = await file.text();
     const result = await importClientsCsv(csvText);
+    registraAttivita(req, { azione: "Clienti importati da file" });
     const clients = await listClients();
     return NextResponse.json({ ...result, clients });
   } catch (err) {

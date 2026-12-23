@@ -356,7 +356,10 @@ export async function appendRow(
   tab: string,
   row: string[],
   header?: string[],
-  spreadsheetIdOverride?: string
+  spreadsheetIdOverride?: string,
+  /** mantieniCache: per le scritture che non toccano nessun dato mostrato
+   * nelle altre pagine (vedi attivita.ts): non svuota la cache delle letture. */
+  opzioni?: { mantieniCache?: boolean }
 ): Promise<void> {
   try {
     const sheets = getSheetsApi();
@@ -383,7 +386,7 @@ export async function appendRow(
       insertDataOption: "INSERT_ROWS",
       requestBody: { values: [row] },
     });
-    invalidateSheetsData();
+    if (!opzioni?.mantieniCache) invalidateSheetsData();
   } catch (err) {
     throw friendlyError(err);
   }

@@ -19,9 +19,13 @@ const HEADER = ["Data", "Tab", "Parte", "Parti", "Dati"];
  * sostituisce. I dati che contiene restano intatti — non li tocca
  * nessuno — semplicemente non si scrive più lì.
  *
+ * "Attivita": il registro di chi ha fatto cosa cresce a ogni operazione, e
+ * copiarlo per intero ogni notte per 60 giorni gonfierebbe il backup (e il
+ * tempo per scriverlo) senza proteggere nessun dato di lavoro.
+ *
  * TAB stessa: non si fa il backup del backup.
  */
-const TAB_ESCLUSE = new Set<string>(["Foto", "Snapshot", TAB]);
+const TAB_ESCLUSE = new Set<string>(["Foto", "Snapshot", "Attivita", TAB]);
 
 /** Giorni di backup conservati: un mese e mezzo abbondante di storico. */
 const MAX_SNAPSHOTS = 60;

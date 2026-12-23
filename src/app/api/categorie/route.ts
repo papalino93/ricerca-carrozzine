@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import { addCategory, listCategories, removeCategory } from "@/lib/categories";
 import { listDevices } from "@/lib/devices";
 import { listSottocategorie, removeSottocategoria } from "@/lib/sottocategorie";
@@ -25,6 +26,7 @@ export async function POST(req: NextRequest) {
   try {
     const { nome } = (await req.json()) as { nome: string };
     const categories = await addCategory(nome);
+    registraAttivita(req, { azione: "Categoria creata", oggetto: nome.trim() });
     return NextResponse.json({ categories });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 400 });
@@ -63,6 +65,7 @@ export async function DELETE(req: NextRequest) {
       await removeTariffa(s.categoria, s.nome);
     }
     await removeTariffa(nome, null);
+    registraAttivita(req, { azione: "Categoria eliminata", oggetto: nome });
     return NextResponse.json({ categories });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });

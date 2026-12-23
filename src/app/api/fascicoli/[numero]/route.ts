@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import {
   deleteFascicolo,
   FascicoloConflictError,
@@ -38,6 +39,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ nu
     const { numero } = await params;
     const body = (await req.json()) as UpdateFascicoloInput;
     const fascicolo = await updateFascicolo(numero, body);
+    registraAttivita(req, {
+      azione: "Fascicolazione modificata",
+      oggetto: `Fascicolazione ${numero}`,
+      dettaglio:
+        body.archiviato === true ? "Archiviata" : body.archiviato === false ? "Riportata tra le attive" : undefined,
+      accorpa: true,
+    });
     return NextResponse.json({ fascicolo });
   } catch (err) {
     const status = err instanceof FascicoloConflictError ? 409 : 400;
@@ -54,6 +62,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ n
   try {
     const { numero } = await params;
     await deleteFascicolo(numero);
+    registraAttivita(req, { azione: "Fascicolazione eliminata", oggetto: `Fascicolazione ${numero}` });
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 400 });

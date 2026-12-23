@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import {
   createCommessa,
   deleteCommessa,
@@ -7,6 +8,7 @@ import {
   updateCommessa,
   type CommessaRecord,
 } from "@/lib/commesse";
+import { COMMESSA_STATUS_LABEL } from "@/lib/commesse-types";
 
 export const runtime = "nodejs";
 
@@ -39,6 +41,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Telefono o cellulare obbligatorio" }, { status: 400 });
     }
     const commessa = await createCommessa(body);
+    registraAttivita(req, { azione: "Commessa creata", oggetto: `Commessa ${commessa.numero}` });
     const commesse = await listCommesse();
     return NextResponse.json({ commessa, commesse });
   } catch (err) {
@@ -59,6 +62,12 @@ export async function PATCH(req: NextRequest) {
     }
     const { numero, ...patch } = body;
     await updateCommessa(numero, patch);
+    registraAttivita(req, {
+      azione: "Commessa modificata",
+      oggetto: `Commessa ${numero}`,
+      dettaglio: patch.stato ? `Stato: ${COMMESSA_STATUS_LABEL[patch.stato] ?? patch.stato}` : undefined,
+      accorpa: true,
+    });
     const commesse = await listCommesse();
     return NextResponse.json({ commesse });
   } catch (err) {
@@ -76,6 +85,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Numero obbligatorio" }, { status: 400 });
     }
     const commesse = await deleteCommessa(numero);
+    registraAttivita(req, { azione: "Commessa eliminata", oggetto: `Commessa ${numero}` });
     return NextResponse.json({ commesse });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });

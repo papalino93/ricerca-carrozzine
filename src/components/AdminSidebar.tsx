@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  IconAttivita,
   IconChiudi,
   IconClienti,
   IconCommessa,
@@ -27,6 +28,7 @@ const NAV_ITEMS = [
   { href: "/admin/fascicoli", label: "Fascicolazioni Plantari", icon: <IconFascicoli /> },
   { href: "/admin/clienti", label: "Clienti", icon: <IconClienti /> },
   { href: "/admin/fidelity", label: "Fidelity", icon: <IconFidelity /> },
+  { href: "/admin/attivita", label: "Chi ha fatto cosa", icon: <IconAttivita /> },
 ];
 
 export function AdminSidebar() {

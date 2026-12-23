@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { PDFDocument } from "pdf-lib";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { getSettings } from "@/lib/settings";
 import { getFascicolo, updateFascicolo } from "@/lib/fascicoli";
@@ -62,6 +63,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ nume
     }
     if (finalizza) {
       fascicolo = await updateFascicolo(numero, { incrementaVersione: true });
+      registraAttivita(req, { azione: "PDF fascicolazione generato", oggetto: `Fascicolazione ${numero}` });
     }
 
     const [settings, clients, allegati] = await Promise.all([

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
+import { registraAttivita } from "@/lib/attivita";
 import {
   adjustClientPunti,
   assignFidelity,
@@ -58,6 +59,7 @@ export async function POST(req: NextRequest) {
       localita: body.localita || null,
       provincia: body.provincia || null,
     });
+    registraAttivita(req, { azione: "Cliente creato", oggetto: `Cliente ${client.nome}` });
     return NextResponse.json({ client, clients });
   } catch (err) {
     return NextResponse.json(
@@ -97,6 +99,7 @@ export async function PATCH(req: NextRequest) {
     // una.
     if (body.azione === "tessera") {
       const { client, clients } = await assignFidelity(body.nome);
+      registraAttivita(req, { azione: "Tessera fedeltà assegnata", oggetto: `Cliente ${client.nome}` });
       return NextResponse.json({ client, clients });
     }
 
@@ -126,6 +129,12 @@ export async function PATCH(req: NextRequest) {
         nomeCorrente = nuovoNome;
       }
       const client = await updateClientAnagrafica(nomeCorrente, body.patch ?? {});
+      registraAttivita(req, {
+        azione: "Cliente modificato",
+        oggetto: `Cliente ${nomeCorrente}`,
+        dettaglio: nomeCorrente !== body.nome ? "Nome corretto" : undefined,
+        accorpa: true,
+      });
       return NextResponse.json({ client });
     }
 
@@ -133,6 +142,11 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Nome e delta obbligatori" }, { status: 400 });
     }
     const clients = await adjustClientPunti(body.nome, Math.trunc(body.delta as number));
+    registraAttivita(req, {
+      azione: "Punti fedeltà corretti",
+      oggetto: `Cliente ${body.nome}`,
+      dettaglio: `${Math.trunc(body.delta as number) > 0 ? "+" : ""}${Math.trunc(body.delta as number)} punti`,
+    });
     return NextResponse.json({ clients });
   } catch (err) {
     return NextResponse.json(
@@ -155,6 +169,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Nome obbligatorio" }, { status: 400 });
     }
     const clients = await deleteClient(nome);
+    registraAttivita(req, { azione: "Cliente eliminato", oggetto: `Cliente ${nome}` });
     return NextResponse.json({ clients });
   } catch (err) {
     return NextResponse.json(

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth, safeEqual } from "@/lib/basic-auth";
+import { pulisciAttivita, registraAttivita } from "@/lib/attivita";
 import { createSnapshot } from "@/lib/snapshot";
 
 export const runtime = "nodejs";
@@ -26,6 +27,11 @@ export async function GET(req: NextRequest) {
 
   try {
     const result = await createSnapshot();
+    if (!isCron) registraAttivita(req, { azione: "Backup eseguito a mano" });
+    // Il backup è già scritto: una pulizia non riuscita si riprova domani.
+    await pulisciAttivita().catch((err) =>
+      console.error("Pulizia registro attività non riuscita:", (err as Error).message)
+    );
     return NextResponse.json({ ok: true, ...result });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
