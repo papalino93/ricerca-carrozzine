@@ -1,4 +1,5 @@
 import "server-only";
+import { DatiNonValidi, rigaDiTesto } from "./impostazioni-validazione";
 import { readSheet, writeSheet } from "./sheets";
 
 const TAB = "Categorie";
@@ -34,12 +35,11 @@ export async function listCategories(): Promise<string[]> {
   return ["Carrozzine"];
 }
 
-export async function addCategory(nome: string): Promise<string[]> {
-  const clean = nome.trim();
-  if (!clean) throw new Error("Il nome della categoria è obbligatorio");
+export async function addCategory(nome: unknown): Promise<string[]> {
+  const clean = rigaDiTesto(nome, "Nome della categoria");
   const categories = await listCategories();
   if (categories.some((c) => c.toLowerCase() === clean.toLowerCase())) {
-    throw new Error(`Esiste già una categoria "${clean}"`);
+    throw new DatiNonValidi(`Esiste già una categoria "${clean}".`);
   }
   const next = [...categories, clean];
   await writeSheet(TAB, [HEADER, ...next.map((c) => [c])]);
@@ -48,7 +48,19 @@ export async function addCategory(nome: string): Promise<string[]> {
 
 export async function removeCategory(nome: string): Promise<string[]> {
   const categories = await listCategories();
-  const next = categories.filter((c) => c.toLowerCase() !== nome.trim().toLowerCase());
+  const next = categories.filter((c) => c.trim().toLowerCase() !== nome.trim().toLowerCase());
+  // Senza nessuna voce, listCategories ricrea da sola "Carrozzine": meglio
+  // dirlo prima che vedere ricomparire una categoria appena eliminata.
+  if (next.length === 0) throw new DatiNonValidi("Deve restare almeno una categoria.");
+  await writeSheet(TAB, [HEADER, ...next.map((c) => [c])]);
+  return next;
+}
+
+/** Cambia solo la voce dell'elenco: ausili, sottocategorie e tariffe
+ * spettano a chi chiama (vedi PATCH in api/categorie). */
+export async function renameCategory(nome: string, nuovoNome: string): Promise<string[]> {
+  const categories = await listCategories();
+  const next = categories.map((c) => (c.trim().toLowerCase() === nome.trim().toLowerCase() ? nuovoNome : c));
   await writeSheet(TAB, [HEADER, ...next.map((c) => [c])]);
   return next;
 }

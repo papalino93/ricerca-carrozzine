@@ -1,11 +1,67 @@
 import "server-only";
 import { randomBytes } from "crypto";
+import sharp from "sharp";
+import { todayIso } from "./dates";
+import { FascicoloValidationError } from "./fascicoli-validazione";
 import { appendRow, deleteRows, readRange } from "./sheets";
 // La costante MAX_ALLEGATI_PER_FASCICOLO vive in fascicoli-types.ts (senza
 // "server-only"): questo file la usa ma non la ridefinisce né la
 // ri-esporta, perché un componente client che la importasse DA QUI
 // trascinerebbe con sé "server-only" e fallirebbe in build.
 import { MAX_ALLEGATI_PER_FASCICOLO } from "./fascicoli-types";
+
+// Una cella di Google Sheets regge 50.000 caratteri: margine di sicurezza.
+const MAX_DATA_URI_LENGTH = 45_000;
+const LATI_DOCUMENTO = [1600, 1400, 1200, 1050, 900, 750, 600, 480];
+const QUALITA_DOCUMENTO = [55, 40, 28];
+
+/**
+ * Comprime la foto/scansione di un documento perché entri in una cella,
+ * tenendola il più grande possibile: qui conta riuscire a LEGGERE la
+ * prescrizione stampata, non i colori. Per questo toni di grigio e WebP, che
+ * a parità di peso regge circa il triplo dei pixel del JPEG a colori usato
+ * per le foto degli ausili (imageToDataUri, che parte già da 480 pixel e
+ * rendeva illeggibile una pagina A4).
+ */
+export async function documentoInDataUri(originale: Buffer): Promise<string> {
+  let base: Buffer;
+  try {
+    // rotate() senza argomenti raddrizza secondo l'orientamento della
+    // fotocamera, che altrimenti si perde: la foto finiva coricata.
+    base = await sharp(originale)
+      .rotate()
+      .resize({ width: LATI_DOCUMENTO[0], height: LATI_DOCUMENTO[0], fit: "inside", withoutEnlargement: true })
+      .flatten({ background: "#ffffff" })
+      .grayscale()
+      .png()
+      .toBuffer();
+  } catch {
+    throw new FascicoloValidationError("Immagine non leggibile: salvala come JPG o PNG e riprova.");
+  }
+  for (const lato of LATI_DOCUMENTO) {
+    const ridotta = sharp(base).resize({ width: lato, height: lato, fit: "inside", withoutEnlargement: true });
+    for (const quality of QUALITA_DOCUMENTO) {
+      const webp = await ridotta.clone().webp({ quality, effort: 4 }).toBuffer();
+      const dataUri = `data:image/webp;base64,${webp.toString("base64")}`;
+      if (dataUri.length <= MAX_DATA_URI_LENGTH) return dataUri;
+    }
+  }
+  throw new FascicoloValidationError("L'immagine è troppo pesante anche dopo la compressione: provane una più semplice.");
+}
+
+/** Il motore dei PDF legge solo JPEG e PNG: riconverte al volo gli allegati
+ * salvati in WebP. null se l'immagine manca o è rovinata (la stampa lo
+ * segnala sulla pagina, invece di fallire tutta). */
+export async function immaginePerPdf(dataUri: string | undefined): Promise<string | null> {
+  const base64 = /^data:image\/[a-z+]+;base64,(.+)$/.exec(dataUri ?? "")?.[1];
+  if (!base64) return null;
+  try {
+    const jpeg = await sharp(Buffer.from(base64, "base64")).flatten({ background: "#ffffff" }).jpeg({ quality: 85 }).toBuffer();
+    return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Metadati di un allegato del fascicolo (prescrizione medica, autorizzazione
@@ -135,8 +191,8 @@ async function assertRoom(numero: string) {
   const all = await readAllegatiMeta();
   const own = all.filter((a) => a.numero === numero);
   if (own.length >= MAX_ALLEGATI_PER_FASCICOLO) {
-    throw new Error(
-      `Massimo ${MAX_ALLEGATI_PER_FASCICOLO} allegati per fascicolo: rimuovine uno prima di aggiungerne altri.`
+    throw new FascicoloValidationError(
+      `Massimo ${MAX_ALLEGATI_PER_FASCICOLO} allegati per fascicolazione: rimuovine uno prima di aggiungerne altri.`
     );
   }
 }
@@ -156,7 +212,7 @@ export async function addFascicoloAllegatoImmagine(input: {
     formato: "immagine",
     driveUrl: null,
     driveFileId: null,
-    data: new Date().toISOString().slice(0, 10),
+    data: todayIso(),
   };
   await appendRow(
     TAB,
@@ -192,7 +248,7 @@ export async function addFascicoloAllegatoPdf(input: {
     formato: "pdf",
     driveUrl: input.driveUrl,
     driveFileId: input.driveFileId,
-    data: new Date().toISOString().slice(0, 10),
+    data: todayIso(),
   };
   await appendRow(
     TAB,
@@ -217,7 +273,7 @@ export async function removeFascicoloAllegato(numero: string, id: string): Promi
   // Il confronto include il numero: senza, l'id di un allegato di un ALTRO
   // fascicolo lo cancellava comunque.
   const target = all.find((a) => a.id === id && a.numero === numero);
-  if (!target) throw new Error("Allegato non trovato");
+  if (!target) throw new FascicoloValidationError("Allegato non trovato: forse è già stato rimosso.");
 
   await deleteRows(TAB, [target.row]);
   // Il file PDF eventualmente già caricato su Drive non viene rimosso da

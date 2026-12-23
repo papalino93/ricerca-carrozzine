@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
 import { registraAttivita } from "@/lib/attivita";
 import { generaMatricolaAsl } from "@/lib/fascicoli";
+import { erroreJson } from "@/lib/fascicoli-api";
 
 export const runtime = "nodejs";
 
@@ -17,6 +18,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ num
     registraAttivita(req, { azione: "Matricola ASL generata", oggetto: `Fascicolazione ${numero}`, accorpa: true });
     return NextResponse.json({ fascicolo });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+    return erroreJson(err);
   }
 }

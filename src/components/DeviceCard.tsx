@@ -1,74 +1,55 @@
 "use client";
 
-import { useState } from "react";
 import { STATUS_LABEL, type Device } from "@/lib/device-types";
-import { DocumentPanel } from "./DocumentPanel";
-import { DevicePublicViewModal } from "./DevicePublicViewModal";
+import { fmtDateIt, giorniFuori, giorniRitardo } from "@/lib/noleggi-ui";
 import { IconDocumento, IconNoleggio, IconRestituzione, IconSanificato } from "./ReceptionIcons";
-
-function fmtDate(iso: string | null): string {
-  if (!iso) return "";
-  const [y, m, d] = (iso.includes("T") ? iso.slice(0, 10) : iso).split("-");
-  if (!y || !m || !d) return iso;
-  return `${d}/${m}/${y}`;
-}
+import "@/app/styles/noleggi.css";
 
 interface DeviceCardProps {
   device: Device;
   exactWidth?: boolean;
   statusColor: string;
   /**
-   * Se passato, mostra "Noleggia" sulle card disponibili (solo dove ha
-   * senso: ricerca pubblica). La modale di noleggio vive nel chiamante,
-   * non qui: appena il noleggio va a buon fine questa card può sparire
-   * dall'elenco filtrato (stato non più "disponibile"), e portandosi via
-   * anche il verbale di consegna che dovrebbe apparire subito dopo.
+   * Tutte le finestre (vista rapida, noleggio, verbale) vivono nel
+   * chiamante, non qui dentro, per due motivi:
+   * - appena l'operazione va a buon fine questa card può sparire
+   *   dall'elenco filtrato, portandosi via la finestra ancora aperta;
+   * - al passaggio del mouse la card ha un `transform`, e dentro un elemento
+   *   trasformato `position: fixed` si riferisce a LUI e non allo schermo:
+   *   il verbale si apriva incastrato nella riga, con i pulsanti fuori vista.
    */
-  onRent?: () => void;
-  /** Come onRent: "Segna restituito" sulle card noleggiate, azione gestita
-   * dal chiamante per lo stesso motivo (il verbale di restituzione non deve
-   * sparire insieme alla card appena questa cambia stato). */
-  onReturn?: () => void;
-  /** Come onRent/onReturn: "Segna sanificato" sulle card da pulire. */
-  onSanitize?: () => void;
+  onOpen: () => void;
+  onDocument: () => void;
+  onRent: () => void;
+  onReturn: () => void;
+  onSanitize: () => void;
   /** Disabilita le azioni di stato mentre una richiesta è in corso, per
    * evitare doppi click che duplicherebbero l'operazione. */
   busy?: boolean;
-  /** Passato alla vista di dettaglio: risolvere un dispositivo "da
-   * verificare" anche dalla ricerca pubblica, vedi DevicePublicViewModal. */
-  onUpdated?: (devices: Device[]) => void;
 }
 
-// Riga compatta: l'intera riga apre "Visualizza" (stessa modale di prima,
-// nessun pulsante di testo dedicato), mentre le azioni restano pulsanti a
-// icona da 44px per non essere confusi col tocco sulla riga e restare
-// comodi da telefono in magazzino.
+// Tutta la riga apre la vista rapida: il comando vero è il nome
+// dell'ausilio, un pulsante la cui area cliccabile copre l'intera card
+// (vedi .nol-open), così funziona anche da tastiera e con i lettori di
+// schermo. Le azioni stanno sopra e portano la scritta accanto all'icona:
+// al banco non bisogna dover ricordare cosa significa ogni simbolo.
 export function DeviceCard({
   device: d,
   exactWidth,
   statusColor,
+  onOpen,
+  onDocument,
   onRent,
   onReturn,
   onSanitize,
   busy,
-  onUpdated,
 }: DeviceCardProps) {
-  const [showDoc, setShowDoc] = useState(false);
-  const [showView, setShowView] = useState(false);
+  const giorni = d.stato === "noleggiato" ? giorniFuori(d.dal) : null;
+  const ritardo = giorniRitardo(d);
 
   return (
-    <div
-      className="card compact"
-      id={`device-${d.codice}`}
-      onClick={() => setShowView(true)}
-    >
-      {/* Identifica sempre il dispositivo per codice, non per larghezza: con
-          categorie diverse dalle carrozzine la larghezza non ha senso per
-          tutti gli articoli. La larghezza, quando c'è, resta visibile come
-          tag accanto al modello (vedi width-tag qui sotto). */}
-      <div className="id-badge">
-        {d.codice}
-      </div>
+    <div className="card compact nol-card" id={`device-${d.codice}`}>
+      <div className="id-badge">{d.codice}</div>
       <div className="card-body">
         <div className="card-top">
           {d.foto ? (
@@ -78,19 +59,21 @@ export function DeviceCard({
             <img
               className="card-photo"
               src={d.foto}
-              alt={`${d.marca} ${d.modello}`}
+              alt=""
               loading="lazy"
               decoding="async"
             />
           ) : null}
-          <span className="model">
-            {d.marca} {d.modello}
-          </span>
+          <button
+            type="button"
+            className="model nol-open"
+            onClick={onOpen}
+            aria-label={`Apri la scheda di ${d.codice}, ${d.marca} ${d.modello}`}
+          >
+            {`${d.marca} ${d.modello}`.trim() || d.codice}
+          </button>
           {d.larghezza != null ? (
-            <span
-              className="width-tag"
-              style={exactWidth ? { borderColor: statusColor } : undefined}
-            >
+            <span className="width-tag" style={exactWidth ? { borderColor: statusColor } : undefined}>
               {d.larghezza} cm
             </span>
           ) : null}
@@ -98,63 +81,84 @@ export function DeviceCard({
         </div>
         <div className="meta">
           <strong className="meta-categoria">{d.categoria}</strong>
-          {d.cliente ? ` · dal ${fmtDate(d.dal)} — ${d.cliente}` : ""}
+          {d.sottocategoria ? ` · ${d.sottocategoria}` : ""}
           {d.stato === "disponibile" && d.sanificazione
-            ? ` · sanificata il ${fmtDate(d.sanificazione)}`
+            ? ` · sanificato il ${fmtDateIt(d.sanificazione)}`
             : ""}
         </div>
+        {d.cliente ? (
+          <div className="meta nol-rent-line">
+            <b>{d.cliente}</b>
+            {d.contratto ? ` · n. ${d.contratto}` : ""}
+            {d.dal ? ` · dal ${fmtDateIt(d.dal)}` : ""}
+            {giorni != null ? ` (${giorni} ${giorni === 1 ? "giorno" : "giorni"})` : ""}
+            {ritardo > 0 ? (
+              <span className="nol-overdue">
+                rientro previsto il {fmtDateIt(d.alPrevisto)}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
         {d.nota ? <div className="note">{d.nota}</div> : null}
       </div>
-      <div className="card-actions" onClick={(e) => e.stopPropagation()}>
-        {onRent && d.stato === "disponibile" ? (
+      <div className="card-actions nol-card-actions">
+        {d.stato === "disponibile" ? (
           <button
-            className="btn primary icon-only"
+            className="btn primary nol-action"
             type="button"
-            title="Noleggia"
-            aria-label="Noleggia"
+            aria-label={`Noleggia ${d.codice}`}
             onClick={onRent}
+            disabled={busy}
           >
             <IconNoleggio />
+            Noleggia
           </button>
         ) : null}
-        {onReturn && d.stato === "noleggiato" ? (
+        {d.stato === "noleggiato" ? (
           <button
-            className="btn primary icon-only"
+            className="btn primary nol-action"
             type="button"
-            title="Segna restituito"
-            aria-label="Segna restituito"
+            aria-label={`Segna ${d.codice} come restituito`}
             onClick={onReturn}
             disabled={busy}
           >
             <IconRestituzione />
+            Restituito
           </button>
         ) : null}
-        {onSanitize && d.stato === "da_pulire" ? (
+        {d.stato === "da_pulire" ? (
           <button
-            className="btn primary icon-only"
+            className="btn primary nol-action"
             type="button"
-            title="Segna sanificato"
-            aria-label="Segna sanificato"
+            aria-label={`Segna ${d.codice} come sanificato`}
             onClick={onSanitize}
             disabled={busy}
           >
             <IconSanificato />
+            Sanificato
+          </button>
+        ) : null}
+        {d.stato === "da_verificare" ? (
+          <button
+            className="btn nol-action"
+            type="button"
+            aria-label={`Verifica ${d.codice}`}
+            onClick={onOpen}
+          >
+            Verifica…
           </button>
         ) : null}
         <button
-          className="btn icon-only"
+          className="btn nol-action nol-action-doc"
           type="button"
-          title="Genera documento"
-          aria-label="Genera documento"
-          onClick={() => setShowDoc(true)}
+          title="Contratto di noleggio o restituzione"
+          aria-label={`Documenti di ${d.codice}`}
+          onClick={onDocument}
         >
           <IconDocumento />
+          Documenti
         </button>
       </div>
-      {showDoc ? <DocumentPanel device={d} onClose={() => setShowDoc(false)} /> : null}
-      {showView ? (
-        <DevicePublicViewModal device={d} onClose={() => setShowView(false)} onUpdated={onUpdated} />
-      ) : null}
     </div>
   );
 }

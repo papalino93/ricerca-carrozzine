@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "crypto";
+import { DatiNonValidi, rigaDiTesto } from "./impostazioni-validazione";
 import { readSheet, writeSheet } from "./sheets";
 
 const TAB = "Utenti";
@@ -7,6 +8,34 @@ const HEADER = ["Username", "PasswordHash"];
 
 export interface AdminUser {
   username: string;
+}
+
+/** Lunghezza minima delle password scelte da Impostazioni → Utenti: la
+ * stessa già richiesta dal recupero dell'accesso (setRecoveredPassword).
+ * Le password esistenti più corte continuano a funzionare: la regola vale
+ * solo quando se ne sceglie una nuova. */
+const MIN_PASSWORD = 8;
+/** Limite solo difensivo: non c'è motivo di far elaborare a scrypt testi
+ * di chilobyte. */
+const MAX_PASSWORD = 200;
+
+function controllaNuovaPassword(password: unknown): string {
+  if (typeof password !== "string" || password.length < MIN_PASSWORD) {
+    throw new DatiNonValidi(`La password deve avere almeno ${MIN_PASSWORD} caratteri.`);
+  }
+  if (password.length > MAX_PASSWORD) {
+    throw new DatiNonValidi(`La password può avere al massimo ${MAX_PASSWORD} caratteri.`);
+  }
+  return password;
+}
+
+/** Username dell'account principale configurato su Vercel, se c'è. */
+export function accountPrincipale(): string | null {
+  return process.env.ADMIN_USER?.trim() || null;
+}
+
+function isAccountPrincipale(username: string): boolean {
+  return accountPrincipale()?.toLowerCase() === username.trim().toLowerCase();
 }
 
 export interface RecoverableAccount {
@@ -27,6 +56,15 @@ function verifyPassword(password: string, stored: string): boolean {
   const expected = Buffer.from(hash, "hex");
   if (candidate.length !== expected.length) return false;
   return timingSafeEqual(candidate, expected);
+}
+
+// Hash di una password che nessuno conosce: serve a far durare la verifica
+// quanto quella vera anche quando lo username non esiste. Rispondere subito
+// permetterebbe di scoprire, cronometro alla mano, quali username esistono.
+let hashAVuotoCache: string | null = null;
+function hashAVuoto(): string {
+  hashAVuotoCache ??= hashPassword(randomBytes(24).toString("hex"));
+  return hashAVuotoCache;
 }
 
 async function readUsers(): Promise<{ username: string; hash: string }[]> {
@@ -74,29 +112,38 @@ export async function accountStillExists(username: string): Promise<boolean> {
   return exists;
 }
 
-export async function addUser(username: string, password: string): Promise<AdminUser[]> {
-  const clean = username.trim();
-  if (!clean) throw new Error("Username obbligatorio");
-  if (!password || password.length < 6) {
-    throw new Error("La password deve avere almeno 6 caratteri");
+export async function addUser(username: unknown, password: unknown): Promise<AdminUser[]> {
+  const clean = rigaDiTesto(username, "Username", { max: 40 });
+  // I due punti separano username e password nell'autenticazione Basic,
+  // ancora accettata per compatibilità: un nome che li contiene non
+  // potrebbe entrare da lì.
+  if (clean.length < 2 || clean.includes(":")) {
+    throw new DatiNonValidi("Username non valido: almeno 2 caratteri, senza i due punti.");
   }
+  // Una riga con lo stesso nome dell'account principale è l'override creato
+  // dal recupero dell'accesso (vedi setRecoveredPassword): crearla da qui
+  // ne cambierebbe di fatto la password, senza che nessuno se ne accorga.
+  if (isAccountPrincipale(clean)) {
+    throw new DatiNonValidi(`"${clean}" è l'account principale: scegli un altro username.`);
+  }
+  const pw = controllaNuovaPassword(password);
   const users = await readUsers();
   if (users.some((u) => u.username.toLowerCase() === clean.toLowerCase())) {
-    throw new Error(`Esiste già un utente "${clean}"`);
+    throw new DatiNonValidi(`Esiste già un utente "${clean}".`);
   }
-  users.push({ username: clean, hash: hashPassword(password) });
+  users.push({ username: clean, hash: hashPassword(pw) });
   await writeSheet(TAB, [HEADER, ...users.map((u) => [u.username, u.hash])]);
+  existsCache = null;
   return users.map((u) => ({ username: u.username }));
 }
 
-export async function resetPassword(username: string, newPassword: string): Promise<AdminUser[]> {
-  if (!newPassword || newPassword.length < 6) {
-    throw new Error("La password deve avere almeno 6 caratteri");
-  }
+export async function resetPassword(username: unknown, newPassword: unknown): Promise<AdminUser[]> {
+  if (typeof username !== "string" || !username.trim()) throw new DatiNonValidi("Username obbligatorio.");
+  const pw = controllaNuovaPassword(newPassword);
   const users = await readUsers();
   const idx = users.findIndex((u) => u.username.toLowerCase() === username.toLowerCase());
-  if (idx < 0) throw new Error(`Utente "${username}" non trovato`);
-  users[idx] = { ...users[idx], hash: hashPassword(newPassword) };
+  if (idx < 0) throw new DatiNonValidi(`Utente "${username}" non trovato: ricarica la pagina.`);
+  users[idx] = { ...users[idx], hash: hashPassword(pw) };
   await writeSheet(TAB, [HEADER, ...users.map((u) => [u.username, u.hash])]);
   return users.map((u) => ({ username: u.username }));
 }
@@ -125,6 +172,12 @@ export async function setRecoveredPassword(username: string, newPassword: string
 }
 
 export async function removeUser(username: string): Promise<AdminUser[]> {
+  // La riga omonima dell'account principale contiene la password scelta con
+  // il recupero: toglierla riattiverebbe in silenzio quella vecchia, magari
+  // proprio quella che si era voluto revocare.
+  if (isAccountPrincipale(username)) {
+    throw new DatiNonValidi("L'account principale non si può revocare da qui: è configurato su Vercel.");
+  }
   const users = await readUsers();
   const remaining = users.filter((u) => u.username.toLowerCase() !== username.toLowerCase());
   // Senza questo controllo, uno username sbagliato (stato dell'interfaccia
@@ -132,9 +185,10 @@ export async function removeUser(username: string): Promise<AdminUser[]> {
   // l'elenco invariato: sembrava un account revocato con successo, e non lo
   // era — vedi deleteDevice in devices.ts per lo stesso controllo.
   if (remaining.length === users.length) {
-    throw new Error(`Utente "${username}" non trovato`);
+    throw new DatiNonValidi(`Utente "${username}" non trovato: ricarica la pagina.`);
   }
   await writeSheet(TAB, [HEADER, ...remaining.map((u) => [u.username, u.hash])]);
+  existsCache = null;
   return remaining.map((u) => ({ username: u.username }));
 }
 
@@ -142,8 +196,8 @@ export async function removeUser(username: string): Promise<AdminUser[]> {
 export async function verifySheetCredential(username: string, password: string): Promise<boolean> {
   const users = await readUsers();
   const match = users.find((u) => u.username.toLowerCase() === username.toLowerCase());
-  if (!match) return false;
-  return verifyPassword(password, match.hash);
+  const ok = verifyPassword(password, match?.hash ?? hashAVuoto());
+  return Boolean(match) && ok;
 }
 
 /** Distingue un account assente da una password errata. */
@@ -153,8 +207,9 @@ export async function verifySheetCredentialState(
 ): Promise<"absent" | "valid" | "invalid"> {
   const users = await readUsers();
   const match = users.find((u) => u.username.toLowerCase() === username.toLowerCase());
+  const ok = verifyPassword(password, match?.hash ?? hashAVuoto());
   if (!match) return "absent";
-  return verifyPassword(password, match.hash) ? "valid" : "invalid";
+  return ok ? "valid" : "invalid";
 }
 
 /** Account recuperabili e versione segreta della loro credenziale corrente. */

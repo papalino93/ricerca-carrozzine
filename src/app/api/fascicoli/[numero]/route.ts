@@ -1,13 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireBasicAuth } from "@/lib/basic-auth";
 import { registraAttivita } from "@/lib/attivita";
-import {
-  deleteFascicolo,
-  FascicoloConflictError,
-  getFascicolo,
-  updateFascicolo,
-  type UpdateFascicoloInput,
-} from "@/lib/fascicoli";
+import { requireBasicAuth } from "@/lib/basic-auth";
+import { deleteFascicolo, getFascicolo, updateFascicolo, type UpdateFascicoloInput } from "@/lib/fascicoli";
+import { erroreJson } from "@/lib/fascicoli-api";
 
 export const runtime = "nodejs";
 
@@ -23,7 +18,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ nume
     }
     return NextResponse.json({ fascicolo });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    return erroreJson(err);
   }
 }
 
@@ -48,8 +43,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ nu
     });
     return NextResponse.json({ fascicolo });
   } catch (err) {
-    const status = err instanceof FascicoloConflictError ? 409 : 400;
-    return NextResponse.json({ error: (err as Error).message }, { status });
+    return erroreJson(err);
   }
 }
 
@@ -65,6 +59,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ n
     registraAttivita(req, { azione: "Fascicolazione eliminata", oggetto: `Fascicolazione ${numero}` });
     return NextResponse.json({ ok: true });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+    return erroreJson(err);
   }
 }

@@ -15,20 +15,20 @@ export async function POST(req: NextRequest) {
   const setup = readSetupToken(req.cookies.get(SETUP_2FA_COOKIE)?.value);
   if (!setup || setup.username.toLowerCase() !== session.username.toLowerCase()) {
     return NextResponse.json(
-      { error: "Configurazione scaduta: ricomincia l'attivazione." },
+      { error: "Sono passati più di 10 minuti: ricomincia l'attivazione.", expired: true },
       { status: 400 }
     );
   }
 
-  let body: { code?: string };
-  try {
-    body = (await req.json()) as { code?: string };
-  } catch {
-    return NextResponse.json({ error: "Richiesta non valida" }, { status: 400 });
-  }
-
-  if (!verifyTotp(setup.secret, body.code ?? "")) {
-    return NextResponse.json({ error: "Codice non valido" }, { status: 401 });
+  const body = (await req.json().catch(() => null)) as { code?: unknown } | null;
+  if (typeof body?.code !== "string" || !verifyTotp(setup.secret, body.code)) {
+    return NextResponse.json(
+      {
+        error:
+          "Codice non valido. Usa quello mostrato adesso dall'app e controlla che data e ora del telefono siano impostate in automatico.",
+      },
+      { status: 400 }
+    );
   }
 
   try {
@@ -38,6 +38,10 @@ export async function POST(req: NextRequest) {
     response.cookies.delete(SETUP_2FA_COOKIE);
     return response;
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    console.error("Attivazione 2FA non riuscita:", err);
+    return NextResponse.json(
+      { error: "Non è stato possibile salvare l'attivazione. Riprova tra poco." },
+      { status: 500 }
+    );
   }
 }

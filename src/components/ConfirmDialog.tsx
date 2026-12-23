@@ -28,6 +28,9 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
 
   const confirm = useCallback((nextOptions: ConfirmOptions) => {
     return new Promise<boolean>((resolve) => {
+      // Una richiesta rimasta aperta non deve lasciare in attesa per sempre
+      // chi l'ha fatta: la nuova la sostituisce, e la vecchia vale "no".
+      resolveRef.current?.(false);
       resolveRef.current = resolve;
       setOptions({ confirmLabel: "Conferma", tone: "default", ...nextOptions });
     });

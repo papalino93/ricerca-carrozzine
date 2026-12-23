@@ -1,5 +1,6 @@
 import "server-only";
 import { randomBytes } from "crypto";
+import { todayIso } from "./dates";
 import { appendRow, deleteRows, readRange } from "./sheets";
 
 /**
@@ -29,6 +30,9 @@ const HEADER = ["Id", "Codice", "Tipo", "Immagine", "Data"];
  * rapidamente lentissimo da leggere e scrivere.
  */
 export const MAX_PHOTOS_PER_DEVICE = 8;
+
+/** Lunghezza massima dell'etichetta di una foto. */
+const MAX_ETICHETTA = 60;
 
 /**
  * Legge le sole colonne leggere (Id, Codice, Tipo) più la Data, saltando
@@ -92,8 +96,8 @@ export async function addDevicePhoto(input: {
   const photo: DevicePhotoMeta = {
     id: randomBytes(8).toString("hex"),
     codice: input.codice,
-    tipo: input.tipo.trim(),
-    data: new Date().toISOString().slice(0, 10),
+    tipo: input.tipo.trim().slice(0, MAX_ETICHETTA),
+    data: todayIso(),
   };
   // Accoda una sola riga: nessuna rilettura né riscrittura delle immagini
   // già presenti (che con il magazzino pieno erano oltre 10 MB per volta).

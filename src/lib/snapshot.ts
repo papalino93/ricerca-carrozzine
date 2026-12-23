@@ -1,4 +1,5 @@
 import "server-only";
+import { todayIso } from "./dates";
 import { appendRows, deleteRows, getBackupSpreadsheetId, listTabNames, readRange, readSheet } from "./sheets";
 
 const TAB = "BackupCompleto";
@@ -97,6 +98,40 @@ async function costruisciRigheBackup(data: string): Promise<{ righe: string[][];
   return { righe, tabs };
 }
 
+/** Solo le colonne Data e Tab, senza i dati: per sapere quali righe
+ * eliminare bastano quelle, mentre la colonna Dati dopo sessanta giorni
+ * pesa decine di MB. */
+async function leggiIndice(spreadsheetIdOverride?: string): Promise<string[][]> {
+  return readRange(`${TAB}!A:B`, spreadsheetIdOverride);
+}
+
+/**
+ * Accoda il backup di oggi e SOLO DOPO toglie le righe che sostituisce.
+ *
+ * Il backup può girare più volte nello stesso giorno (di notte dal cron, a
+ * mano da Impostazioni): le righe della volta precedente vanno tolte, o in
+ * fase di ricostruzione non si saprebbe quali "parte 1/2" vanno insieme.
+ * Ma toglierle prima di scrivere voleva dire che un intoppo di Google a
+ * metà lasciava la giornata senza nessun backup, neanche quello già
+ * riuscito. Per lo stesso motivo una tab che questa volta non si è riusciti
+ * a leggere conserva la copia fatta prima.
+ */
+async function scriviBackupDelGiorno(
+  data: string,
+  righe: string[][],
+  spreadsheetIdOverride?: string
+): Promise<void> {
+  const sostituite = new Set(righe.map((r) => r[1]));
+  const daEliminare: number[] = [];
+  (await leggiIndice(spreadsheetIdOverride)).forEach((row, i) => {
+    // Le righe nuove finiscono in fondo: questi indici restano validi.
+    if (i > 0 && row[0] === data && sostituite.has(row[1])) daEliminare.push(i + 1);
+  });
+  await appendRows(TAB, righe, HEADER, spreadsheetIdOverride);
+  await deleteRows(TAB, daEliminare, spreadsheetIdOverride);
+  await pruneOldSnapshots(spreadsheetIdOverride);
+}
+
 /**
  * Scrive il backup giornaliero di tutto il gestionale: prima nella tab
  * "BackupCompleto" del foglio principale, poi — se configurato — anche in
@@ -112,35 +147,17 @@ async function costruisciRigheBackup(data: string): Promise<{ righe: string[][];
  * errore qui non deve far perdere anche quello. Lo stato di entrambi torna
  * nel risultato, così chi chiama (o guarda Impostazioni → Backup) lo vede.
  */
-/**
- * Toglie le righe già presenti per una data, se ce ne sono, prima di
- * scrivere quelle nuove.
- *
- * Serve perché il backup può girare più volte nello stesso giorno: una
- * volta di notte dal cron, e potenzialmente altre da "Esegui backup ora"
- * in Impostazioni. Senza questo passaggio le righe si accumulerebbero —
- * due, tre serie di "Clienti parte 1/2" per lo stesso giorno — e in fase
- * di ricostruzione non ci sarebbe modo di sapere quali due pezzi
- * appartengono alla stessa esecuzione: la numerazione delle parti
- * ricomincerebbe da 1 ogni volta, ambigua fra le serie.
- */
-async function eliminaBackupDelGiorno(data: string, spreadsheetIdOverride?: string): Promise<void> {
-  const rows = await readSheet(TAB, spreadsheetIdOverride);
-  const daEliminare: number[] = [];
-  rows.slice(1).forEach((row, i) => {
-    if (row[0] === data) daEliminare.push(i + 2); // +2: header + indici del foglio da 1
-  });
-  await deleteRows(TAB, daEliminare, spreadsheetIdOverride);
-}
-
 export async function createSnapshot(): Promise<SnapshotResult> {
-  const data = new Date().toISOString().slice(0, 10);
+  // La data di Scandicci, non quella UTC del server: un backup fatto a
+  // mano poco dopo mezzanotte risultava del giorno prima.
+  const data = todayIso();
 
   const { righe, tabs } = await costruisciRigheBackup(data);
+  if (righe.length === 0) {
+    throw new Error("Non è stato possibile leggere nessun dato da Google Sheets: il backup non è stato fatto.");
+  }
 
-  await eliminaBackupDelGiorno(data);
-  await appendRows(TAB, righe, HEADER);
-  await pruneOldSnapshots();
+  await scriviBackupDelGiorno(data, righe);
 
   const backupId = getBackupSpreadsheetId();
   const backupSecondario: BackupSecondarioStatus = { configurato: Boolean(backupId), riuscito: false };
@@ -149,9 +166,7 @@ export async function createSnapshot(): Promise<SnapshotResult> {
       // Le stesse righe già lette e spezzate, non una seconda lettura da
       // capo: dimezza il lavoro e garantisce che primario e secondario
       // contengano esattamente lo stesso backup del giorno.
-      await eliminaBackupDelGiorno(data, backupId);
-      await appendRows(TAB, righe, HEADER, backupId);
-      await pruneOldSnapshots(backupId);
+      await scriviBackupDelGiorno(data, righe, backupId);
       backupSecondario.riuscito = true;
     } catch (err) {
       backupSecondario.errore = (err as Error).message;
@@ -164,21 +179,16 @@ export async function createSnapshot(): Promise<SnapshotResult> {
 /** Colonna Data soltanto: la colonna Dati può pesare decine di migliaia
  * di caratteri a riga, e per sapere quali giorni sono presenti non serve
  * scaricarla — lo stesso motivo per cui la colonna delle immagini resta
- * fuori dalle letture leggere in photos.ts. Funziona solo sul foglio
- * principale: readRange non prende un foglio alternativo, ma è anche
- * l'unico caso che conta davvero risparmiare, dato che lo stato mostrato
- * in Impostazioni guarda soprattutto il backup primario. */
-async function leggiDateEsistentiPrimario(): Promise<string[]> {
-  const colonna = await readRange(`${TAB}!A:A`);
-  return colonna.slice(1).map((r) => r[0]).filter(Boolean);
+ * fuori dalle letture leggere in photos.ts. */
+async function leggiDateEsistenti(spreadsheetIdOverride?: string): Promise<string[]> {
+  const colonna = await readRange(`${TAB}!A:A`, spreadsheetIdOverride);
+  return [...new Set(colonna.slice(1).map((r) => r[0]).filter(Boolean))].sort();
 }
 
 async function pruneOldSnapshots(spreadsheetIdOverride?: string): Promise<void> {
-  // La tab intera serve comunque per sapere QUALI righe eliminare (una
-  // data vecchia può occupare più righe: una per tab, più eventuali parti
-  // di una tab spezzata), quindi per il secondario — dove la scorciatoia
-  // "solo colonna Data" non è disponibile — si legge subito tutta.
-  const rows = await readSheet(TAB, spreadsheetIdOverride);
+  // Una data vecchia può occupare più righe: una per tab, più le eventuali
+  // parti di una tab spezzata.
+  const rows = await leggiIndice(spreadsheetIdOverride);
   const dateUniche = [...new Set(rows.slice(1).map((r) => r[0]).filter(Boolean))].sort();
   if (dateUniche.length <= MAX_SNAPSHOTS) return;
 
@@ -200,9 +210,9 @@ export interface SnapshotStatus {
 
 /** Sola lettura, per mostrare lo stato in Impostazioni → Backup senza
  * scrivere nulla e senza scaricare il contenuto dei backup (solo la
- * colonna Data, per lo stesso motivo di leggiDateEsistentiPrimario). */
+ * colonna Data, per lo stesso motivo di leggiDateEsistenti). */
 export async function getSnapshotStatus(): Promise<SnapshotStatus> {
-  const dateUniche = [...new Set(await leggiDateEsistentiPrimario())].sort();
+  const dateUniche = await leggiDateEsistenti();
   const primario = {
     ultimo: dateUniche.length > 0 ? dateUniche[dateUniche.length - 1] : null,
     giorni: dateUniche.length,
@@ -214,8 +224,7 @@ export async function getSnapshotStatus(): Promise<SnapshotStatus> {
   }
 
   try {
-    const rows = await readSheet(TAB, backupId);
-    const dateSecondario = [...new Set(rows.slice(1).map((r) => r[0]).filter(Boolean))].sort();
+    const dateSecondario = await leggiDateEsistenti(backupId);
     return {
       primario,
       secondario: {

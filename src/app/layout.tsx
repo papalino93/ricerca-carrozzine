@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import { InstallPwaBanner } from "@/components/InstallPwaBanner";
 import { BuildInfo } from "@/components/BuildInfo";
+import { SessioneScaduta } from "@/components/SessioneScaduta";
 import { ConfirmProvider } from "@/components/ConfirmDialog";
 import "./globals.css";
 
@@ -59,7 +60,9 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#16302E",
+  // Lo stesso --ink di globals.css e del manifest: la barra del telefono
+  // deve continuare il verde della barra di amministrazione.
+  themeColor: "#17301b",
 };
 
 export default function RootLayout({
@@ -83,6 +86,7 @@ export default function RootLayout({
       <body>
         <ConfirmProvider>
           {children}
+          <SessioneScaduta />
           <InstallPwaBanner />
           <BuildInfo />
         </ConfirmProvider>

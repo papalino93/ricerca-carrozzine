@@ -10,9 +10,12 @@ export const dynamic = "force-dynamic";
 export default async function HomePage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{ q?: string | string[]; cliente?: string | string[] }>;
 }) {
-  const { q } = await searchParams;
+  // ?q=a&q=b arriva come elenco: senza questo la pagina andrebbe in errore.
+  const { q: rawQ, cliente: rawCliente } = await searchParams;
+  const q = Array.isArray(rawQ) ? rawQ[0] : rawQ;
+  const cliente = Array.isArray(rawCliente) ? rawCliente[0] : rawCliente;
   // Le letture sono indipendenti fra loro: eseguirle in parallelo invece
   // che in serie evita di sommare più round-trip verso Google Sheets a
   // ogni apertura della pagina.
@@ -37,9 +40,16 @@ export default async function HomePage({
       <>
         <FrontBar />
         <div className="wrap">
-          <div className="banner error">
-            Impossibile leggere il magazzino da Google Sheets: {devicesResult.error}
+          <div className="banner error" role="alert">
+            Impossibile leggere il magazzino in questo momento: {devicesResult.error}
           </div>
+          {/* Un form e non un Link: ricarica davvero la pagina dal server. */}
+          <form action="/noleggi">
+            {q ? <input type="hidden" name="q" value={q} /> : null}
+            <button className="btn primary" type="submit">
+              Riprova
+            </button>
+          </form>
         </div>
       </>
     );
@@ -57,6 +67,7 @@ export default async function HomePage({
         categories={categories}
         tariffe={tariffe}
         initialQuery={q}
+        initialCliente={cliente}
         clienti={clienti}
       />
     </>

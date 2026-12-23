@@ -20,11 +20,6 @@ const styles = StyleSheet.create({
   cellNota: { width: "70%", padding: 6, fontSize: 9, color: INK_SOFT, lineHeight: 1.35, borderLeftWidth: 1, borderLeftColor: LINE },
 });
 
-const ORDINALI = ["1ª", "2ª", "3ª", "4ª", "5ª", "6ª", "7ª", "8ª", "9ª", "10ª"];
-function ordinale(n: number): string {
-  return ORDINALI[n - 1] ?? `${n}ª`;
-}
-
 /**
  * Riepilogo delle visite di controllo successive alla consegna: stampabile
  * a sé (una copia per il cliente, una per il fascicolo interno) senza
@@ -48,7 +43,7 @@ export function VisiteControlloDocument({ settings, cliente, fascicolo }: Visite
           <Field label="Cliente" value={cliente.nome} />
           <Field label="Codice fiscale" value={cliente.codiceFiscale || "—"} />
           <Field label="Fascicolazione" value={fascicolo.numero} />
-          <FieldLast label="Data consegna" value={fmtDate(fascicolo.contenuto.consegna.dataConsegnaPrevista)} />
+          <FieldLast label="Data prova/consegna" value={fmtDate(fascicolo.contenuto.consegna.dataConsegnaPrevista)} />
         </View>
 
         <View style={[sharedStyles.table, { marginTop: 10 }]}>
@@ -65,8 +60,8 @@ export function VisiteControlloDocument({ settings, cliente, fascicolo }: Visite
             </View>
           ) : (
             visite.map((v, i) => (
-              <View key={v.numero} style={i === visite.length - 1 ? styles.visitaRowLast : styles.visitaRow}>
-                <Text style={styles.cellNumero}>{ordinale(v.numero)}</Text>
+              <View key={v.numero} wrap={false} style={i === visite.length - 1 ? styles.visitaRowLast : styles.visitaRow}>
+                <Text style={styles.cellNumero}>{v.numero}ª</Text>
                 <Text style={styles.cellData}>{fmtDate(v.data)}</Text>
                 <Text style={styles.cellNota}>{v.nota || "—"}</Text>
               </View>

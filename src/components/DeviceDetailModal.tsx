@@ -1,16 +1,19 @@
 "use client";
 
+import Link from "next/link";
+import { useEffect, useId, useRef, useState } from "react";
 import { networkErrorMessage, readJson } from "@/lib/fetch-json";
-import { todayIso } from "@/lib/dates";
-import { useEffect, useRef, useState } from "react";
+import { addDaysIso, todayIso } from "@/lib/dates";
 import {
   ARCHIVE_LABEL,
+  fotoSicura,
   STATUS_LABEL,
   STATUS_OPTIONS,
   type Device,
-  type DeviceStatus,
+  type DeviceLeggero,
 } from "@/lib/device-types";
-import { DocumentPanel } from "./DocumentPanel";
+import { giorniA, giorniDa } from "@/lib/device-alerts";
+import { preparaFoto } from "@/lib/client-photo";
 import type { DocumentoTipo } from "@/lib/pdf/VerbaleDocument";
 import type { DevicePhotoMeta } from "@/lib/photos";
 import {
@@ -19,12 +22,15 @@ import {
   fmtEuro,
   sottocategoriaSenzaTariffaSpecifica,
   type Tariffa,
+  type TariffaUnita,
 } from "@/lib/tariffe-types";
 import { parseNumero } from "@/lib/importo";
+import { DocumentPanel } from "./DocumentPanel";
 import { Toast } from "./Toast";
-import { useConfirm } from "./ConfirmDialog";
+import { useConfirm, type ConfirmOptions } from "./ConfirmDialog";
 import { useModalA11y } from "./useModalA11y";
 import { AutocompleteInput } from "./AutocompleteInput";
+import { CampiIndirizzo, useIndirizzoCliente } from "./CampiIndirizzo";
 
 // Deve combaciare con MAX_PHOTOS_PER_DEVICE in src/lib/photos.ts (server-only,
 // non importabile qui): solo per mostrare il conteggio, il limite reale è
@@ -41,11 +47,11 @@ interface HistoryEvent {
   nota: string | null;
 }
 
-const EVENT_LABEL: Record<HistoryEvent["evento"], string> = {
-  noleggio: "Noleggio",
-  restituzione: "Restituzione",
-  sanificazione: "Sanificazione",
-  verifica: "Verifica completata",
+const EVENTO: Record<HistoryEvent["evento"], { label: string; pill: string }> = {
+  noleggio: { label: "Noleggio", pill: "noleggiato" },
+  restituzione: { label: "Restituzione", pill: "da_pulire" },
+  sanificazione: { label: "Sanificazione", pill: "disponibile" },
+  verifica: { label: "Verifica", pill: "disponibile" },
 };
 
 function fmtDate(iso: string): string {
@@ -60,15 +66,102 @@ function fmtEuroInput(n: number | null): string {
   return n.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-type ModalTab = "dati" | "galleria" | "storico";
+/** Vero se nel campo c'è qualcosa che non è un importo o una misura. */
+function numeroSbagliato(testo: string): boolean {
+  if (!testo.trim()) return false;
+  const n = parseNumero(testo);
+  return n == null || n < 0;
+}
+
+/**
+ * I campi modificabili della scheda, tutti come testo: così un numero scritto
+ * male resta visibile e segnalato, invece di trasformarsi in silenzio in un
+ * campo vuoto.
+ */
+interface Bozza {
+  codice: string;
+  categoria: string;
+  sottocategoria: string;
+  marca: string;
+  modello: string;
+  stato: string;
+  larghezza: string;
+  sanificazione: string;
+  dataPrimoNoleggio: string;
+  prezzoAcquisto: string;
+  prezzoVendita: string;
+  nota: string;
+}
+
+const CAMPI_NUMERICI = ["larghezza", "prezzoAcquisto", "prezzoVendita"] as const;
+
+function bozzaDa(d: Device): Bozza {
+  return {
+    codice: d.codice,
+    categoria: d.categoria,
+    sottocategoria: d.sottocategoria ?? "",
+    marca: d.marca,
+    modello: d.modello,
+    stato: d.stato,
+    larghezza: d.larghezza != null ? String(d.larghezza).replace(".", ",") : "",
+    sanificazione: d.sanificazione ?? "",
+    dataPrimoNoleggio: d.dataPrimoNoleggio ?? "",
+    prezzoAcquisto: fmtEuroInput(d.prezzoAcquisto),
+    prezzoVendita: fmtEuroInput(d.prezzoVendita),
+    nota: d.nota ?? "",
+  };
+}
+
+/** Porta nella bozza i dati nuovi, ma solo dove l'operatore non ha scritto
+ * altro (cioè dove la bozza era ancora uguale al dato di prima). */
+function riallinea(bozza: Bozza, prima: Bozza, dopo: Bozza): Bozza {
+  const out = { ...bozza };
+  for (const k of Object.keys(out) as (keyof Bozza)[]) if (bozza[k] === prima[k]) out[k] = dopo[k];
+  return out;
+}
+
+function campiCambiati(bozza: Bozza, salvata: Bozza): (keyof Bozza)[] {
+  return (Object.keys(bozza) as (keyof Bozza)[]).filter((k) => {
+    if (bozza[k] === salvata[k]) return false;
+    // "137" e "137,00" sono lo stesso importo.
+    if (!(CAMPI_NUMERICI as readonly string[]).includes(k) || numeroSbagliato(bozza[k])) return true;
+    return parseNumero(bozza[k]) !== parseNumero(salvata[k]);
+  });
+}
+
+function valoriDa(bozza: Bozza, campi: (keyof Bozza)[]): Record<string, unknown> {
+  return Object.fromEntries(
+    campi.map((k) => [k, (CAMPI_NUMERICI as readonly string[]).includes(k) ? parseNumero(bozza[k]) : bozza[k]])
+  );
+}
+
+type ModalTab = "dati" | "foto" | "storico";
 
 const MODAL_TABS: { key: ModalTab; label: string }[] = [
   { key: "dati", label: "Dati" },
-  { key: "galleria", label: "Galleria foto" },
+  { key: "foto", label: "Foto" },
   { key: "storico", label: "Storico" },
 ];
 
+/** Foto a tutto schermo. */
+function FotoGrande({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+  const ref = useModalA11y(onClose);
+  return (
+    <div className="modal-overlay mag-foto-grande" role="presentation" onClick={onClose}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={alt}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt={alt} />
+        <button type="button" className="btn" onClick={onClose}>
+          Chiudi
+        </button>
+      </div>
+    </div>
+  );
+}
+
 interface DeviceDetailModalProps {
+  /** Scheda com'è salvata adesso: si aggiorna da sola quando l'elenco cambia,
+   * anche per mano di un'altra postazione. */
   device: Device;
   isNew: boolean;
   autoRent?: boolean;
@@ -79,23 +172,24 @@ interface DeviceDetailModalProps {
   /** Anagrafica clienti, solo nome e telefono: suggerisce i nomi già noti nel
    * campo Cliente e precompila il telefono se corrisponde esattamente. */
   clienti: { nome: string; telefono: string | null }[];
-  existingCodici: string[];
+  suggerisciCodice: (categoria: string) => string | null;
   onClose: () => void;
-  onSaved: (devices: Device[]) => void;
-  onDeleted: (devices: Device[]) => void;
+  onUpdated: (devices: DeviceLeggero[]) => void;
+  /** Il server ha rifiutato perché i dati erano già cambiati. */
+  onConflict: () => void;
+  onCreated: (devices: DeviceLeggero[], creato: Device, avvisoFoto: string | null) => void;
+  onCreatedAndDuplicate: (devices: DeviceLeggero[], creato: Device, avvisoFoto: string | null) => void;
+  onDeleted: (devices: DeviceLeggero[], codice: string) => void;
   onDuplicate: (seed: Device) => void;
 }
 
 // Vista unica per un dispositivo: informazioni, modifica, cambio stato,
 // noleggio, storico e azioni (documento/duplica/elimina) in un solo posto,
-// aperta con un click sulla riga della tabella in AdminDevicesClient.
+// aperta con un click sulla riga dell'elenco in AdminDevicesClient.
 //
-// Su schermi larghi (!isNew) la scheda si divide in una sidebar fissa
-// (codice/modello, pillola di stato, pulsante di ciclo vita, Genera
-// documento, Duplica) e un'area principale con i tab; su schermi stretti
-// torna una singola colonna (vedi .detail-layout in globals.css). Per un
-// nuovo dispositivo (isNew) niente sidebar: non c'è ancora nulla da
-// riepilogare.
+// Su schermi larghi (!isNew) la scheda si divide in una colonna di riepilogo
+// (foto, stato, azioni) e un'area principale con i tab; su schermi stretti il
+// riepilogo diventa una fascia in cima (vedi .mag-scheda in magazzino.css).
 export function DeviceDetailModal({
   device,
   isNew,
@@ -105,367 +199,333 @@ export function DeviceDetailModal({
   marche,
   tariffe,
   clienti,
-  existingCodici,
+  suggerisciCodice,
   onClose,
-  onSaved,
+  onUpdated,
+  onConflict,
+  onCreated,
+  onCreatedAndDuplicate,
   onDeleted,
   onDuplicate,
 }: DeviceDetailModalProps) {
-  const dialogRef = useModalA11y(onClose);
+  const uid = useId();
+  const id = (campo: string) => `${uid}-${campo}`;
   const confirmAction = useConfirm();
-  const [form, setForm] = useState<Device>(device);
-  // Stato realmente persistito (non l'eventuale bozza non salvata in `form`):
-  // pillola e pulsanti di ciclo vita si basano su questo, non su `form.stato`,
-  // altrimenti cambiare la tendina "Stato" senza salvare farebbe comparire i
-  // pulsanti sbagliati e attiverebbe noleggi/restituzioni su dati non reali.
-  const [current, setCurrent] = useState<Device>(device);
-  const [saving, setSaving] = useState(false);
+  const [salvato, setSalvato] = useState(device);
+  const [bozza, setBozza] = useState(() => bozzaDa(device));
+  const [alPrevisto, setAlPrevisto] = useState(device.alPrevisto ?? "");
+  // La scheda salvata è cambiata (salvataggio, noleggio, aggiornamento
+  // automatico): si riallinea durante il render, come consiglia React per lo
+  // stato che dipende da una prop, senza perdere ciò che si stava scrivendo.
+  if (device !== salvato) {
+    setSalvato(device);
+    setBozza((b) => riallinea(b, bozzaDa(salvato), bozzaDa(device)));
+    if (alPrevisto === (salvato.alPrevisto ?? "")) setAlPrevisto(device.alPrevisto ?? "");
+  }
+
+  const [occupato, setOccupato] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [tab, setTab] = useState<ModalTab>("dati");
   const [renting, setRenting] = useState(Boolean(autoRent));
-  const [rentCliente, setRentCliente] = useState("");
-  const [rentTelefono, setRentTelefono] = useState("");
-  const [rentDal, setRentDal] = useState(todayIso());
-  const [rentNota, setRentNota] = useState("");
-  // Prefillato dal tariffario, ma modificabile per questo singolo noleggio
-  // (es. uno sconto concordato): vedi anche QuickRentModal, stessa idea.
-  const [rentPrezzo, setRentPrezzo] = useState(() => {
-    const t = findTariffa(tariffe, current.categoria, current.sottocategoria);
-    return t ? String(t.importo).replace(".", ",") : "";
-  });
-  const [rentCostoConsegna, setRentCostoConsegna] = useState(() => {
-    const t = findTariffa(tariffe, current.categoria, current.sottocategoria);
-    return t?.costoConsegna != null ? String(t.costoConsegna).replace(".", ",") : "";
-  });
-  const [showDoc, setShowDoc] = useState(false);
-  const [docForcedTipo, setDocForcedTipo] = useState<DocumentoTipo | undefined>(undefined);
-  const [docDevice, setDocDevice] = useState<Device>(device);
-  const [events, setEvents] = useState<HistoryEvent[] | null>(isNew ? [] : null);
-  const [gallery, setGallery] = useState<DevicePhotoMeta[]>([]);
+  const [documento, setDocumento] = useState<{ device: Device; tipo?: DocumentoTipo } | null>(null);
+  const [ingrandita, setIngrandita] = useState<{ src: string; alt: string } | null>(null);
+  const [events, setEvents] = useState<HistoryEvent[] | "errore" | null>(null);
+  const [gallery, setGallery] = useState<DevicePhotoMeta[] | "errore" | null>(null);
   const [galleryTipo, setGalleryTipo] = useState("");
-  const [uploadingGallery, setUploadingGallery] = useState(false);
+  const [nuovaFoto, setNuovaFoto] = useState<{ file: File; url: string } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [tab, setTab] = useState<ModalTab>("dati");
-  // Doppia conferma per "Elimina dispositivo": un solo click (con o senza
-  // finestra nativa) è troppo facile da premere per sbaglio su un'azione
-  // irreversibile. Il secondo passo è digitare il codice esatto, non un
-  // semplice "OK" su cui si clicca per abitudine.
+  // Doppia conferma per "Elimina": un solo click è troppo facile da premere
+  // per sbaglio su un'azione irreversibile. Il secondo passo è digitare il
+  // codice esatto, non un semplice "OK" su cui si clicca per abitudine.
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
-  const [alPrevistoDraft, setAlPrevistoDraft] = useState(device.alPrevisto ?? "");
-  const [savingAlPrevisto, setSavingAlPrevisto] = useState(false);
-  // Testo mostrato nei campi prezzo: "199,00" invece del grezzo "199" del
-  // tipo number, che tra l'altro non permetterebbe comunque la virgola
-  // italiana. Riformattato al blur, per non scombinare il cursore mentre
-  // si digita.
-  const [prezzoAcquistoText, setPrezzoAcquistoText] = useState(() => fmtEuroInput(device.prezzoAcquisto));
-  const [prezzoVenditaText, setPrezzoVenditaText] = useState(() => fmtEuroInput(device.prezzoVendita));
-  // Sincronizzato con `current` (non con `form`, che può contenere una bozza
-  // non salvata): dopo un noleggio/restituzione o un aggiornamento riuscito
-  // qui sotto, il campo deve rispecchiare il dato realmente persistito.
-  // Aggiustato durante il render (non in un effect) seguendo il pattern
-  // ufficiale React per "adjusting state when a prop changes".
-  const [alPrevistoSyncedWith, setAlPrevistoSyncedWith] = useState(current.alPrevisto);
-  if (alPrevistoSyncedWith !== current.alPrevisto) {
-    setAlPrevistoSyncedWith(current.alPrevisto);
-    setAlPrevistoDraft(current.alPrevisto ?? "");
+
+  const cambiati = campiCambiati(bozza, bozzaDa(salvato));
+  const rientroCambiato = !isNew && alPrevisto !== (device.alPrevisto ?? "");
+  const saving = occupato !== null;
+  const inNoleggio = renting && !isNew && device.stato === "disponibile" && !device.archiviato;
+
+  // ---- Chiusura -----------------------------------------------------------
+
+  // Ogni finestra ascolta Esc per conto suo: con una conferma, il verbale o
+  // una foto aperti sopra, Esc deve chiudere solo quella davanti.
+  const confermaAperta = useRef(false);
+  async function chiedi(options: ConfirmOptions): Promise<boolean> {
+    confermaAperta.current = true;
+    try {
+      return await confirmAction(options);
+    } finally {
+      confermaAperta.current = false;
+    }
   }
+
+  const noleggioRef = useRef<HTMLFormElement>(null);
+
+  /** Vero se si può abbandonare la scheda senza perdere niente (o se
+   * l'operatore ha detto che va bene così). */
+  async function lasciaScheda(): Promise<boolean> {
+    const cliente = noleggioRef.current?.querySelector<HTMLInputElement>(".autocomplete input")?.value.trim();
+    if (cambiati.length === 0 && !rientroCambiato && !nuovaFoto && !cliente) return true;
+    return chiedi({
+      title: "Chiudere senza salvare?",
+      description: isNew
+        ? "I dati della nuova scheda andranno persi."
+        : cliente
+          ? "Il noleggio non è ancora stato confermato."
+          : "Le modifiche a questa scheda non sono state salvate.",
+      confirmLabel: "Chiudi senza salvare",
+      tone: "danger",
+    });
+  }
+
+  async function chiudi() {
+    if (confermaAperta.current || documento || ingrandita || saving) return;
+    if (await lasciaScheda()) onClose();
+  }
+
+  const dialogRef = useModalA11y(chiudi);
+  const premutoFuori = useRef(false);
+
+  // Il gestore comune porta il fuoco sulla × di chiusura: qui serve sul primo
+  // campo da compilare, o sulla scheda stessa se non c'è niente da scrivere.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const dialog = dialogRef.current;
+      const campo = isNew
+        ? dialog?.querySelector<HTMLElement>("[data-primo-campo]")
+        : autoRent
+          ? dialog?.querySelector<HTMLElement>(".autocomplete input")
+          : dialog;
+      (campo ?? dialog)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [autoRent, dialogRef, isNew]);
+
+  const erroreRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) erroreRef.current?.scrollIntoView({ block: "center" });
+  }, [error]);
+
+  useEffect(() => {
+    const url = nuovaFoto?.url;
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [nuovaFoto]);
 
   function showToast(message: string) {
     setToast(message);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2400);
+    toastTimer.current = setTimeout(() => setToast(null), 2800);
   }
 
-  // loadHistory/loadGallery sono richiamate sia al montaggio sia dopo ogni
-  // azione (noleggio, restituzione, sanificazione): "cancelled" protegge
-  // solo dallo smontaggio, non da due chiamate concorrenti in ordine
-  // invertito — senza il numero di richiesta qui sotto, una risposta lenta
-  // del caricamento al mount poteva sovrascrivere con dati vecchi lo
-  // storico appena aggiornato da un'azione successiva.
-  const historyRequestRef = useRef(0);
-  const galleryRequestRef = useRef(0);
+  // ---- Chiamate al server -------------------------------------------------
 
-  function loadHistory() {
-    if (isNew) return;
-    const requestId = ++historyRequestRef.current;
-    let cancelled = false;
-    fetch(`/api/dispositivi/${encodeURIComponent(device.codice)}/eventi`)
-      .then(async (res) => {
-        const body = await readJson(res);
-        if (!res.ok) throw new Error(body.error || "Impossibile leggere lo storico");
-        if (!cancelled && requestId === historyRequestRef.current) setEvents(body.events);
-      })
-      .catch(() => {
-        if (!cancelled && requestId === historyRequestRef.current) setEvents([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }
-
-  function loadGallery() {
-    if (isNew) return;
-    const requestId = ++galleryRequestRef.current;
-    let cancelled = false;
-    fetch(`/api/dispositivi/${encodeURIComponent(device.codice)}/galleria`)
-      .then(async (res) => {
-        const body = await readJson(res);
-        if (!res.ok) throw new Error(body.error || "Impossibile leggere la galleria");
-        if (!cancelled && requestId === galleryRequestRef.current) setGallery(body.photos);
-      })
-      .catch(() => {
-        if (!cancelled && requestId === galleryRequestRef.current) setGallery([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }
-
-  // Il componente è montato con una `key` diversa ogni volta che si apre un
-  // dispositivo diverso (o si passa a "Duplica"): niente da sincronizzare
-  // qui, lo stato iniziale sopra riflette già il device corretto.
-  useEffect(() => {
-    const cancelHistory = loadHistory();
-    const cancelGallery = loadGallery();
-    return () => {
-      cancelHistory?.();
-      cancelGallery?.();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [device.codice, isNew]);
-
-  /**
-   * Applica il risultato di un'operazione server-side. `fields`, se passato,
-   * limita quali campi del form vengono sovrascritti (es. solo "stato" e i
-   * dati del cliente per un noleggio): senza, un'azione come il caricamento
-   * foto rischierebbe di far perdere una nota o una modifica non ancora
-   * salvata nel resto del form.
-   */
-  function applyUpdate(devices: Device[], fields?: (keyof Device)[]) {
-    onSaved(devices);
-    const updated = devices.find((d) => d.codice === current.codice);
-    if (!updated) return;
-    setCurrent(updated);
-    if (fields) {
-      const patch = Object.fromEntries(fields.map((key) => [key, updated[key]])) as Partial<Device>;
-      setForm((f) => ({ ...f, ...patch }));
-    } else {
-      setForm(updated);
+  /** Esegue un'operazione una alla volta, con l'errore mostrato in scheda. */
+  async function esegui(nome: string, lavoro: () => Promise<void>) {
+    if (occupato) return;
+    setOccupato(nome);
+    setError(null);
+    try {
+      await lavoro();
+    } catch (err) {
+      setError(networkErrorMessage(err));
+    } finally {
+      setOccupato(null);
     }
   }
 
-  async function handleSave(e: React.FormEvent) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  async function chiama(url: string, init: RequestInit): Promise<any> {
+    const res = await fetch(url, init);
+    const body = await readJson(res);
+    if (!res.ok) {
+      if ((res.status === 409 || res.status >= 500) && !isNew) onConflict();
+      throw new Error(body.error || "Operazione non riuscita");
+    }
+    return body;
+  }
+
+  const json = (method: string, body: unknown): RequestInit => ({
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  const base = `/api/dispositivi/${encodeURIComponent(device.codice)}`;
+
+  // Le letture partono al montaggio e dopo ogni azione: il numero di
+  // richiesta scarta una risposta lenta arrivata dopo una più recente.
+  const historyRequest = useRef(0);
+  const galleryRequest = useRef(0);
+
+  async function loadHistory() {
+    const n = ++historyRequest.current;
+    const esito = await fetch(`${base}/eventi`)
+      .then(async (res) => ({ ok: res.ok, body: await readJson(res) }))
+      .catch(() => null);
+    if (n !== historyRequest.current) return;
+    setEvents(esito?.ok && Array.isArray(esito.body.events) ? esito.body.events : "errore");
+  }
+
+  async function loadGallery() {
+    const n = ++galleryRequest.current;
+    const esito = await fetch(`${base}/galleria`)
+      .then(async (res) => ({ ok: res.ok, body: await readJson(res) }))
+      .catch(() => null);
+    if (n !== galleryRequest.current) return;
+    setGallery(esito?.ok && Array.isArray(esito.body.photos) ? esito.body.photos : "errore");
+  }
+
+  // Il componente è montato con una `key` diversa per ogni scheda aperta:
+  // storico e galleria si leggono solo quando si apre il loro tab.
+  function apriTab(t: ModalTab) {
+    setTab(t);
+    if (t === "storico" && (events === null || events === "errore")) {
+      setEvents(null);
+      void loadHistory();
+    }
+    if (t === "foto" && (gallery === null || gallery === "errore")) {
+      setGallery(null);
+      void loadGallery();
+    }
+  }
+
+  function handleSave(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const codice = form.codice.trim();
-    if (!codice) {
-      setError("Il codice è obbligatorio");
+    const sbagliato = CAMPI_NUMERICI.find((k) => numeroSbagliato(bozza[k]));
+    if (sbagliato) {
+      document.getElementById(id(sbagliato))?.focus();
       return;
     }
-    if (isNew && existingCodici.some((c) => c.toLowerCase() === codice.toLowerCase())) {
-      setError(`Esiste già un dispositivo con codice "${codice}".`);
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/dispositivi", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, codice }),
-      });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Salvataggio non riuscito");
-      onSaved(body.devices);
-      const saved = body.devices.find((d: Device) => d.codice === codice);
-      if (saved) setCurrent(saved);
-      showToast(isNew ? "Dispositivo aggiunto" : "Modifiche salvate");
-      // Chiude con un piccolo ritardo (invece che subito) per lasciare
-      // visibile la conferma: il Toast vive dentro questo stesso componente,
-      // quindi un onClose immediato lo smonterebbe prima che compaia.
-      if (isNew) setTimeout(onClose, 900);
-    } catch (err) {
-      setError(networkErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+    const pulsante = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+    const ancora = pulsante?.value === "ancora";
+    void esegui(ancora ? "salva-ancora" : "salva", async () => {
+      if (!isNew) {
+        const inviata = bozza;
+        const { devices } = await chiama(
+          "/api/dispositivi?foto=no",
+          json("POST", { codice: device.codice, ...valoriDa(bozza, cambiati) })
+        );
+        onUpdated(devices);
+        const nuovo = devices.find((d: Device) => d.codice === device.codice);
+        // Come le ha salvate il server (spazi tolti, importi arrotondati),
+        // tranne quanto scritto mentre il salvataggio era in corso.
+        if (nuovo) setBozza((b) => riallinea(b, inviata, bozzaDa(nuovo)));
+        showToast("Modifiche salvate");
+        return;
+      }
+      const codice = bozza.codice.trim();
+      const { devices } = await chiama(
+        "/api/dispositivi?foto=no",
+        json("POST", { nuovo: true, ...valoriDa(bozza, Object.keys(bozza) as (keyof Bozza)[]), codice })
+      );
+      let elenco: DeviceLeggero[] = devices;
+      let avviso: string | null = null;
+      if (nuovaFoto) {
+        // La scheda ormai esiste: se la foto non parte lo si dice, ma non
+        // deve sembrare fallito l'inserimento.
+        try {
+          elenco = (await caricaFoto(`/api/dispositivi/${encodeURIComponent(codice)}/foto?foto=no`, nuovaFoto.file))
+            .devices;
+        } catch (err) {
+          avviso = networkErrorMessage(err);
+        }
+      }
+      const creato = elenco.find((d) => d.codice === codice) ?? { ...device, codice };
+      (ancora ? onCreatedAndDuplicate : onCreated)(elenco, creato, avviso);
+    });
   }
 
-  async function handleDelete() {
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/dispositivi?codice=${encodeURIComponent(form.codice)}`, {
-        method: "DELETE",
-      });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Eliminazione non riuscita");
-      onDeleted(body.devices);
-    } catch (err) {
-      setError(networkErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const tariffa = findTariffa(tariffe, current.categoria, current.sottocategoria);
-  const mismatchSottocategoria = sottocategoriaSenzaTariffaSpecifica(
-    tariffe,
-    current.categoria,
-    current.sottocategoria
-  );
-  // parseNumero, non Number(x.replace(",", ".")): un importo ≥ 1000€
-  // scritto con il punto delle migliaia (es. "1.200,00") diventerebbe
-  // altrimenti NaN, e il noleggio verrebbe confermato senza alcuna
-  // tariffa registrata, senza che l'operatore se ne accorga.
-  const rentPrezzoNum = parseNumero(rentPrezzo) ?? NaN;
-  const rentCostoConsegnaNum = parseNumero(rentCostoConsegna);
-  // Il rientro previsto non è più un campo del form (vedi devices.ts,
-  // rentDevice lo calcola da sé): questa stima assume gli stessi 30 giorni
-  // di default, solo per dare un'idea del totale senza promettere una data.
-  const rentTotaleStimato = tariffa && rentPrezzoNum > 0 ? calcolaTotale(rentPrezzoNum, tariffa.unita, 30) : null;
-
-  function resetRentForm() {
-    setRentCliente("");
-    setRentTelefono("");
-    setRentDal(todayIso());
-    setRentNota("");
-    setRentPrezzo(tariffa ? String(tariffa.importo).replace(".", ",") : "");
-    setRentCostoConsegna(tariffa?.costoConsegna != null ? String(tariffa.costoConsegna).replace(".", ",") : "");
-  }
-
-  function openRent() {
-    resetRentForm();
-    setRenting(true);
-  }
-
-  async function handleConfirmRent(e: React.FormEvent) {
-    e.preventDefault();
-    if (!rentCliente.trim()) {
-      setError("Il nome del cliente è obbligatorio");
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/dispositivi/${encodeURIComponent(current.codice)}/eventi`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          tipo: "noleggio",
-          cliente: rentCliente,
-          telefono: rentTelefono,
-          dal: rentDal,
-          alPrevisto: null,
-          tariffaApplicata: tariffa && rentPrezzoNum > 0 ? rentPrezzoNum : null,
-          tariffaUnita: tariffa && rentPrezzoNum > 0 ? tariffa.unita : null,
-          costoConsegna: rentCostoConsegnaNum,
-          notaTariffa: tariffa?.nota ?? null,
-          notaNoleggio: rentNota.trim() || null,
-        }),
-      });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Operazione non riuscita");
-      applyUpdate(body.devices, ["stato", "cliente", "telefono", "contratto", "dal", "alPrevisto"]);
-      loadHistory();
-      setRenting(false);
-      resetRentForm();
-      showToast("Noleggio confermato");
-      setDocDevice(body.devices.find((d: Device) => d.codice === current.codice) ?? form);
-      setDocForcedTipo("consegna");
-      setShowDoc(true);
-    } catch (err) {
-      setError(networkErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+  async function caricaFoto(url: string, file: File, tipo?: string) {
+    const fd = new FormData();
+    fd.append("file", await preparaFoto(file));
+    if (tipo) fd.append("tipo", tipo);
+    return chiama(url, { method: "POST", body: fd });
   }
 
   async function handleLifecycle(tipo: "restituzione" | "sanificazione" | "verifica") {
-    if (tipo === "restituzione" && !(await confirmAction({ title: `Segnare ${current.codice} come restituito?`, description: "L'ausilio passerà in “Da sanificare” e resterà nello storico.", confirmLabel: "Segna restituito" }))) return;
+    if (
+      tipo === "restituzione" &&
+      !(await chiedi({
+        title: `Segnare ${device.codice} come restituito?`,
+        description: "L'ausilio passerà in “Da pulire”. Cliente e date restano nello storico.",
+        confirmLabel: "Segna restituito",
+      }))
+    )
+      return;
     if (
       tipo === "verifica" &&
-      !(await confirmAction({ title: `Confermi di aver controllato ${current.codice}?`, description: "Il dispositivo verrà segnato come disponibile.", confirmLabel: "Segna disponibile" }))
+      !(await chiedi({
+        title: `Confermi di aver controllato ${device.codice}?`,
+        description: "L'ausilio verrà segnato come disponibile.",
+        confirmLabel: "Segna disponibile",
+      }))
     )
       return;
     // Il ritorno svuota cliente/telefono/contratto sul dispositivo: per il
     // verbale di restituzione servono i dati di PRIMA della restituzione.
-    const preReturnDevice = current;
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/dispositivi/${encodeURIComponent(current.codice)}/eventi`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tipo }),
-      });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Operazione non riuscita");
-      applyUpdate(
-        body.devices,
-        tipo === "restituzione"
-          ? ["stato", "cliente", "telefono", "contratto", "dal", "alPrevisto"]
-          : ["stato", "sanificazione"]
-      );
-      loadHistory();
+    const prima = device;
+    await esegui(tipo, async () => {
+      const { devices } = await chiama(`${base}/eventi?foto=no`, json("POST", { tipo }));
+      onUpdated(devices);
+      setEvents(null);
+      if (tab === "storico") void loadHistory();
       showToast(
         tipo === "restituzione"
           ? "Segnato come restituito"
           : tipo === "sanificazione"
-            ? "Segnato come sanificato"
-            : "Verificato e segnato disponibile"
+            ? "Sanificato: ora è disponibile"
+            : "Verificato: ora è disponibile"
       );
-      if (tipo === "restituzione") {
-        setDocDevice(preReturnDevice);
-        setDocForcedTipo("restituzione");
-        setShowDoc(true);
-      }
-    } catch (err) {
-      setError(networkErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+      if (tipo === "restituzione") setDocumento({ device: prima, tipo: "restituzione" });
+    });
+  }
+
+  function noleggioConfermato(devices: DeviceLeggero[]) {
+    onUpdated(devices);
+    setEvents(null);
+    setRenting(false);
+    setTab("dati");
+    showToast("Noleggio confermato");
+    setDocumento({ device: devices.find((d) => d.codice === device.codice) ?? device, tipo: "consegna" });
   }
 
   async function handleArchive(tipo: "venduto" | "rottamato") {
-    if (!(await confirmAction({ title: `Segnare ${current.codice} come ${tipo}?`, description: "Resterà in archivio con tutto lo storico, ma sparirà dalle viste normali.", confirmLabel: `Segna come ${tipo}`, tone: "danger" })))
+    if (cambiati.length > 0) {
+      setError("Prima salva o annulla le modifiche alla scheda, poi archivia l'ausilio.");
       return;
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/dispositivi/${encodeURIComponent(current.codice)}/archivio`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tipo }),
-      });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Operazione non riuscita");
-      applyUpdate(body.devices, ["archiviato", "nota"]);
-      showToast(tipo === "venduto" ? "Segnato come venduto" : "Segnato come rottamato");
-    } catch (err) {
-      setError(networkErrorMessage(err));
-    } finally {
-      setSaving(false);
     }
+    if (
+      !(await chiedi({
+        title: `Segnare ${device.codice} come ${tipo}?`,
+        description: "Esce dal magazzino attivo ma resta fra gli archiviati, con tutto lo storico. Si può ripristinare.",
+        confirmLabel: `Segna come ${tipo}`,
+        tone: "danger",
+      }))
+    )
+      return;
+    await esegui("archivia", async () => {
+      onUpdated((await chiama(`${base}/archivio?foto=no`, json("POST", { tipo }))).devices);
+      showToast(`Segnato come ${tipo}`);
+    });
   }
 
-  async function handleUnarchive() {
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/dispositivi/${encodeURIComponent(current.codice)}/archivio`, {
+  function handleUnarchive() {
+    void esegui("archivia", async () => {
+      onUpdated((await chiama(`${base}/archivio?foto=no`, { method: "DELETE" })).devices);
+      showToast("Di nuovo in magazzino");
+    });
+  }
+
+  function handleDelete() {
+    void esegui("elimina", async () => {
+      const { devices } = await chiama(`/api/dispositivi?foto=no&codice=${encodeURIComponent(device.codice)}`, {
         method: "DELETE",
       });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Operazione non riuscita");
-      applyUpdate(body.devices, ["archiviato"]);
-      showToast("Dispositivo ripristinato in magazzino");
-    } catch (err) {
-      setError(networkErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+      onDeleted(devices, device.codice);
+    });
   }
 
   /**
@@ -473,807 +533,953 @@ export function DeviceDetailModal({
    * prevista non segue il ciclo di vita: può cambiare più volte durante lo
    * stesso noleggio (es. dopo una visita di controllo che allunga la
    * prescrizione), quindi è modificabile qui senza passare da
-   * restituzione+nuovo noleggio. Parte da `current` (non da `form`, che può
-   * contenere una bozza non salvata) per non rischiare di sovrascrivere gli
-   * altri dati del noleggio con valori non salvati.
+   * restituzione+nuovo noleggio.
    */
-  async function handleUpdateAlPrevisto(value: string) {
-    setSavingAlPrevisto(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/dispositivi", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...current, alPrevisto: value || null }),
-      });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Aggiornamento non riuscito");
-      applyUpdate(body.devices, ["alPrevisto"]);
-      showToast("Data di rientro aggiornata");
-    } catch (err) {
-      setError(networkErrorMessage(err));
-    } finally {
-      setSavingAlPrevisto(false);
-    }
+  function salvaRientro(value: string) {
+    void esegui("rientro", async () => {
+      const { devices } = await chiama(
+        "/api/dispositivi?foto=no",
+        json("POST", { codice: device.codice, alPrevisto: value || null })
+      );
+      onUpdated(devices);
+      setAlPrevisto(value);
+      showToast(value ? "Data di rientro aggiornata" : "Data di rientro tolta");
+    });
   }
 
-  async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+  function fileScelti(e: React.ChangeEvent<HTMLInputElement>): File[] {
+    const files = Array.from(e.target.files ?? []);
     e.target.value = "";
+    return files;
+  }
+
+  function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const [file] = fileScelti(e);
     if (!file) return;
-    setUploadingPhoto(true);
-    setError(null);
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await fetch(`/api/dispositivi/${encodeURIComponent(form.codice)}/foto`, {
-        method: "POST",
-        body: fd,
-      });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Caricamento foto non riuscito");
-      applyUpdate(body.devices, ["foto"]);
-    } catch (err) {
-      setError(networkErrorMessage(err));
-    } finally {
-      setUploadingPhoto(false);
+    if (isNew) {
+      setNuovaFoto({ file, url: URL.createObjectURL(file) });
+      return;
     }
+    void esegui("foto", async () => {
+      onUpdated((await caricaFoto(`${base}/foto?foto=no`, file)).devices);
+      showToast("Foto salvata");
+    });
   }
 
   async function handlePhotoRemove() {
-    setUploadingPhoto(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/dispositivi/${encodeURIComponent(form.codice)}/foto`, {
-        method: "DELETE",
-      });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Rimozione foto non riuscita");
-      applyUpdate(body.devices, ["foto"]);
-    } catch (err) {
-      setError(networkErrorMessage(err));
-    } finally {
-      setUploadingPhoto(false);
-    }
+    if (
+      !(await chiedi({
+        title: "Rimuovere la foto principale?",
+        description: "La foto verrà cancellata dalla scheda.",
+        confirmLabel: "Rimuovi foto",
+        tone: "danger",
+      }))
+    )
+      return;
+    await esegui("foto", async () => {
+      onUpdated((await chiama(`${base}/foto?foto=no`, { method: "DELETE" })).devices);
+      showToast("Foto rimossa");
+    });
   }
 
-  async function handleGalleryUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setUploadingGallery(true);
-    setError(null);
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("tipo", galleryTipo);
-      const res = await fetch(`/api/dispositivi/${encodeURIComponent(current.codice)}/galleria`, {
-        method: "POST",
-        body: fd,
-      });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Caricamento foto non riuscito");
-      setGallery(body.photos);
+  function handleGalleryUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = fileScelti(e);
+    if (files.length === 0) return;
+    const posti = MAX_GALLERY_PHOTOS - (Array.isArray(gallery) ? gallery.length : 0);
+    void esegui("galleria", async () => {
+      // Una alla volta: ogni foto è una scrittura sul foglio.
+      for (const file of files.slice(0, posti)) {
+        setGallery((await caricaFoto(`${base}/galleria`, file, galleryTipo)).photos);
+      }
       setGalleryTipo("");
-    } catch (err) {
-      setError(networkErrorMessage(err));
-    } finally {
-      setUploadingGallery(false);
-    }
+      if (files.length > posti) {
+        throw new Error(`Aggiunte solo le prime ${posti} foto: il massimo è ${MAX_GALLERY_PHOTOS} per ausilio.`);
+      }
+      showToast(files.length === 1 ? "Foto aggiunta" : `${files.length} foto aggiunte`);
+    });
   }
 
-  async function handleGalleryRemove(id: string) {
-    if (!(await confirmAction({ title: "Rimuovere questa foto dalla galleria?", description: "La foto verrà rimossa dal dispositivo.", confirmLabel: "Rimuovi foto", tone: "danger" }))) return;
-    setUploadingGallery(true);
-    setError(null);
-    try {
-      const res = await fetch(
-        `/api/dispositivi/${encodeURIComponent(current.codice)}/galleria?id=${encodeURIComponent(id)}`,
-        { method: "DELETE" }
-      );
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Rimozione foto non riuscita");
-      setGallery(body.photos);
-    } catch (err) {
-      setError(networkErrorMessage(err));
-    } finally {
-      setUploadingGallery(false);
-    }
+  async function handleGalleryRemove(photoId: string) {
+    if (
+      !(await chiedi({
+        title: "Rimuovere questa foto?",
+        description: "La foto verrà cancellata dalla scheda.",
+        confirmLabel: "Rimuovi foto",
+        tone: "danger",
+      }))
+    )
+      return;
+    await esegui("galleria", async () => {
+      setGallery((await chiama(`${base}/galleria?id=${encodeURIComponent(photoId)}`, { method: "DELETE" })).photos);
+    });
   }
 
-  // Pulsante di ciclo vita (Noleggia / Segna restituito / Segna sanificato):
-  // un solo punto nel markup, riusato sia nella sidebar (schermi larghi) sia
-  // in cima alla scheda (schermi stretti, dove non c'è sidebar) — non più
-  // duplicato in due posti diversi della stessa scheda.
-  const lifecycleButton = current.archiviato ? null : (
-    current.stato === "disponibile" && !renting ? (
-      <button className="btn primary" type="button" onClick={openRent}>
+  // ---- Pezzi della scheda -------------------------------------------------
+
+  const campo = (k: keyof Bozza) => ({
+    id: id(k),
+    value: bozza[k],
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
+      setBozza((b) => ({ ...b, [k]: e.target.value })),
+  });
+
+  const erroreNumero = (k: (typeof CAMPI_NUMERICI)[number]) =>
+    numeroSbagliato(bozza[k]) ? (
+      <p className="mag-errore-campo" id={id(`${k}-errore`)}>
+        Scrivi solo un numero, per esempio {k === "larghezza" ? "43" : "120,50"}.
+      </p>
+    ) : null;
+
+  const numerico = (k: (typeof CAMPI_NUMERICI)[number]) => ({
+    ...campo(k),
+    type: "text",
+    inputMode: "decimal" as const,
+    autoComplete: "off",
+    "aria-invalid": numeroSbagliato(bozza[k]) || undefined,
+    "aria-describedby": numeroSbagliato(bozza[k]) ? id(`${k}-errore`) : undefined,
+  });
+
+  const nome = [device.marca, device.modello].filter(Boolean).join(" ");
+  const foto = fotoSicura(device.foto);
+  const etichettaFoto = `Foto di ${device.codice}`;
+  const codiceSuggerito = isNew ? suggerisciCodice(bozza.categoria) : null;
+  // La categoria della scheda potrebbe non essere più nell'elenco di
+  // Impostazioni: senza la sua voce la tendina apparirebbe vuota.
+  const categorie =
+    bozza.categoria && !categories.includes(bozza.categoria) ? [bozza.categoria, ...categories] : categories;
+  const statoBloccato = !isNew && (device.stato === "noleggiato" || device.stato === "da_pulire");
+
+  const pulsanteCicloVita =
+    device.archiviato || inNoleggio ? null : device.stato === "disponibile" ? (
+      <button className="btn primary" type="button" onClick={() => setRenting(true)} disabled={saving}>
         Noleggia
       </button>
-    ) : current.stato === "noleggiato" ? (
+    ) : device.stato === "noleggiato" ? (
       <button className="btn primary" type="button" onClick={() => handleLifecycle("restituzione")} disabled={saving}>
         Segna restituito
       </button>
-    ) : current.stato === "da_pulire" ? (
+    ) : device.stato === "da_pulire" ? (
       <button className="btn primary" type="button" onClick={() => handleLifecycle("sanificazione")} disabled={saving}>
         Segna sanificato
       </button>
-    ) : current.stato === "da_verificare" ? (
+    ) : device.stato === "da_verificare" ? (
       <button className="btn primary" type="button" onClick={() => handleLifecycle("verifica")} disabled={saving}>
-        Verificato: rendi disponibile
+        Verificato, rendi disponibile
       </button>
-    ) : null
-  );
+    ) : null;
 
-  const sidebar = !isNew ? (
-    <div className="detail-sidebar">
-      <span className="code">{form.codice}</span>
-      <span className="model">
-        {form.marca} {form.modello}
-      </span>
-      <div style={{ margin: "8px 0 12px" }}>
-        {current.archiviato ? (
-          <span className="pill archiviato" style={{ marginLeft: 0 }}>
-            {ARCHIVE_LABEL[current.archiviato]}
-          </span>
+  const riepilogo = (
+    <aside className="mag-riepilogo" aria-label="Riepilogo">
+      <button
+        type="button"
+        className="mag-riepilogo-foto"
+        onClick={() => (foto ? setIngrandita({ src: foto, alt: etichettaFoto }) : (setRenting(false), apriTab("foto")))}
+        aria-label={foto ? "Ingrandisci la foto" : "Aggiungi una foto"}
+      >
+        {foto ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={foto} alt="" decoding="async" />
         ) : (
-          <span className={`pill ${current.stato}`} style={{ marginLeft: 0 }}>
-            {STATUS_LABEL[current.stato]}
-          </span>
+          <span>Aggiungi foto</span>
         )}
+      </button>
+      <div className="mag-riepilogo-stato">
+        {device.archiviato ? (
+          <span className="pill archiviato">{ARCHIVE_LABEL[device.archiviato]}</span>
+        ) : (
+          <span className={`pill ${device.stato}`}>{STATUS_LABEL[device.stato]}</span>
+        )}
+        <span>{[device.categoria, device.sottocategoria].filter(Boolean).join(" · ")}</span>
       </div>
-      <div className="card-actions">
-        {lifecycleButton}
+      <div className="mag-riepilogo-azioni">
+        {pulsanteCicloVita}
+        <button className="btn" type="button" onClick={() => setDocumento({ device })}>
+          Genera documento
+        </button>
         <button
           className="btn"
           type="button"
-          onClick={() => {
-            setDocDevice(form);
-            setDocForcedTipo(undefined);
-            setShowDoc(true);
+          disabled={saving}
+          onClick={async () => {
+            if (await lasciaScheda()) onDuplicate(device);
           }}
         >
-          Genera documento
-        </button>
-        <button className="btn" type="button" onClick={() => onDuplicate(form)}>
-          Duplica
+          Duplica scheda
         </button>
       </div>
-    </div>
-  ) : null;
+    </aside>
+  );
 
-  const mainContent = (
-    <div className="detail-main">
-      {renting ? (
-        <form
-          className="panel"
-          onSubmit={handleConfirmRent}
-          style={{ margin: "0 0 16px" }}
-          onKeyDown={(e) => {
-            const tag = (e.target as HTMLElement).tagName;
-            if (e.key === "Enter" && tag !== "TEXTAREA" && tag !== "BUTTON") {
-              e.preventDefault();
-            }
-          }}
-        >
-          <h2>Assegna a un cliente</h2>
-          {mismatchSottocategoria ? (
-            <div className="banner" style={{ marginBottom: 12 }}>
-              Nessuna tariffa specifica per la sottocategoria &quot;{current.sottocategoria}&quot;: sto
-              applicando quella generale di &quot;{current.categoria}&quot;. Controlla che non sia un
-              refuso (in Impostazioni → Tariffe).
-            </div>
-          ) : null}
-          {tariffa ? (
-            <div className="field-row" style={{ alignItems: "flex-end" }}>
-              <div className="field">
-                <label>Tariffa applicata (€ {tariffa.unita === "settimana" ? "a settimana" : "al giorno"})</label>
-                <input value={rentPrezzo} onChange={(e) => setRentPrezzo(e.target.value)} inputMode="decimal" />
-              </div>
-              <div className="field">
-                <label>Costo consegna (€, facoltativo)</label>
-                <input
-                  value={rentCostoConsegna}
-                  onChange={(e) => setRentCostoConsegna(e.target.value)}
-                  inputMode="decimal"
-                  placeholder="es. 25"
-                />
-              </div>
-              {tariffa.nota ? (
-                <p className="hint" style={{ margin: "0 0 10px" }}>{tariffa.nota}</p>
-              ) : null}
-            </div>
-          ) : null}
-          {rentTotaleStimato != null ? (
-            <p className="hint" style={{ margin: "0 0 14px" }}>
-              Totale stimato per 30 giorni: <b>{fmtEuro(rentTotaleStimato)}</b>
-            </p>
-          ) : null}
-          <div className="field">
-            <label>Cliente</label>
-            <AutocompleteInput
-              value={rentCliente}
-              onChange={setRentCliente}
-              options={clienti.map((c) => ({ value: c.nome, sublabel: c.telefono }))}
-              onSelect={(o) => {
-                // Non sovrascrive un telefono già scritto a mano.
-                if (!rentTelefono) {
-                  const match = clienti.find((c) => c.nome === o.value);
-                  if (match?.telefono) setRentTelefono(match.telefono);
-                }
-              }}
-              placeholder="Nome e cognome"
-              autoFocus
-            />
-          </div>
-          <div className="field">
-            <label>Telefono</label>
-            <input value={rentTelefono} onChange={(e) => setRentTelefono(e.target.value)} />
-          </div>
-          <p className="hint" style={{ margin: "0 0 12px" }}>
-            Il numero di noleggio viene assegnato automaticamente alla conferma.
-          </p>
-          <div className="field">
-            <label>Dal</label>
-            <input type="date" value={rentDal} onChange={(e) => setRentDal(e.target.value)} />
-          </div>
-          <div className="field">
-            <label>Note (facoltative)</label>
-            <textarea
-              value={rentNota}
-              onChange={(e) => setRentNota(e.target.value)}
-              placeholder="Es. consegna al piano 3, ritiro concordato per venerdì…"
-              rows={2}
-            />
-          </div>
-          <div className="card-actions">
-            <button
-              className="btn ghost"
-              type="button"
-              onClick={() => {
-                setRenting(false);
-                resetRentForm();
-              }}
-            >
-              Annulla
-            </button>
-            <button className="btn primary" type="submit" disabled={saving}>
-              {saving ? "Salvataggio…" : "Conferma noleggio"}
-            </button>
-          </div>
-        </form>
-      ) : null}
-
-      {!isNew ? (
-        <div className="chips" style={{ marginBottom: 16 }}>
-          {MODAL_TABS.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              className={`chip ${tab === t.key ? "active" : ""}`}
-              onClick={() => setTab(t.key)}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-
-      {isNew || tab === "dati" ? (
-      <form
-        onSubmit={handleSave}
-        // Un campo con datalist (es. Marca/Sottocategoria) sottomette il
-        // form all'Invio che chiude il suggerimento del browser, anche se
-        // l'operatore stava solo scegliendo un'opzione o passando al campo
-        // successivo — non solo un problema del campo Marca, di qualunque
-        // campo di questo form tranne il bottone di submit vero e proprio.
-        onKeyDown={(e) => {
-          const tag = (e.target as HTMLElement).tagName;
-          if (e.key === "Enter" && tag !== "TEXTAREA" && tag !== "BUTTON") {
-            e.preventDefault();
-          }
-        }}
-      >
-        <div className="field-row">
-          <div className="field">
-            <label>Codice</label>
-            <input
-              value={form.codice}
-              disabled={!isNew}
-              onChange={(e) => setForm({ ...form, codice: e.target.value })}
-              required
-            />
-          </div>
-          <div className="field">
-            <label>Categoria</label>
-            <select
-              value={form.categoria}
-              onChange={(e) => setForm({ ...form, categoria: e.target.value })}
-              required
-            >
-              <option value="" disabled>
-                — seleziona —
+  const moduloDati = (
+    <form
+      onSubmit={handleSave}
+      // Invio dentro un campo non deve salvare: spesso si preme solo per
+      // confermare un suggerimento o passare al campo dopo.
+      onKeyDown={(e) => {
+        const tag = (e.target as HTMLElement).tagName;
+        if (e.key === "Enter" && tag !== "TEXTAREA" && tag !== "BUTTON") e.preventDefault();
+      }}
+    >
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor={id("categoria")}>Categoria</label>
+          <select {...campo("categoria")} required data-primo-campo="">
+            <option value="" disabled>
+              Scegli…
+            </option>
+            {categorie.map((c) => (
+              <option key={c} value={c}>
+                {c}
               </option>
-              {categories.map((c) => (
-                <option key={c} value={c}>
-                  {c}
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor={id("codice")}>Codice</label>
+          <input {...campo("codice")} disabled={!isNew} required maxLength={40} autoComplete="off" />
+          {codiceSuggerito && codiceSuggerito !== bozza.codice.trim() ? (
+            <button
+              type="button"
+              className="mag-suggerimento"
+              onClick={() => setBozza((b) => ({ ...b, codice: codiceSuggerito }))}
+            >
+              Usa il prossimo libero: <b>{codiceSuggerito}</b>
+            </button>
+          ) : null}
+        </div>
+      </div>
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor={id("marca")}>Marca</label>
+          <AutocompleteInput
+            id={id("marca")}
+            value={bozza.marca}
+            onChange={(v) => setBozza((b) => ({ ...b, marca: v }))}
+            options={marche.map((m) => ({ value: m }))}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor={id("modello")}>Modello</label>
+          <input {...campo("modello")} maxLength={200} autoComplete="off" />
+        </div>
+      </div>
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor={id("sottocategoria")}>Tipo (facoltativo)</label>
+          <AutocompleteInput
+            id={id("sottocategoria")}
+            value={bozza.sottocategoria}
+            onChange={(v) => setBozza((b) => ({ ...b, sottocategoria: v }))}
+            options={sottocategorie.map((s) => ({ value: s }))}
+            placeholder="es. Autospinta, Transito, Bimbi…"
+          />
+        </div>
+        <div className="field">
+          <label htmlFor={id("larghezza")}>Larghezza seduta in cm (facoltativa)</label>
+          <input {...numerico("larghezza")} />
+          {erroreNumero("larghezza")}
+        </div>
+      </div>
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor={id("stato")}>Stato</label>
+          {statoBloccato ? (
+            <>
+              <select id={id("stato")} value={device.stato} disabled>
+                <option value={device.stato}>{STATUS_LABEL[device.stato]}</option>
+              </select>
+              <p className="hint">
+                Si cambia con il pulsante “{device.stato === "noleggiato" ? "Segna restituito" : "Segna sanificato"}”,
+                che aggiorna anche lo storico.
+              </p>
+            </>
+          ) : (
+            <select {...campo("stato")}>
+              {/* "Noleggiato" e "Da pulire" si raggiungono solo con i pulsanti
+                  dedicati: portano con sé i dati del cliente e una riga di
+                  storico che questo modulo da solo non scrive. */}
+              {STATUS_OPTIONS.filter((o) => o.key !== "noleggiato" && o.key !== "da_pulire").map((o) => (
+                <option key={o.key} value={o.key}>
+                  {o.label}
                 </option>
               ))}
             </select>
-          </div>
+          )}
         </div>
-        <div className="field-row">
-          <div className="field">
-            <label>Sottocategoria (facoltativa)</label>
-            <AutocompleteInput
-              value={form.sottocategoria ?? ""}
-              onChange={(v) => setForm({ ...form, sottocategoria: v || null })}
-              options={sottocategorie.map((s) => ({ value: s }))}
-              placeholder="es. Autospinta, Transito, Bimbi…"
-            />
-          </div>
-          <div className="field">
-            <label>Stato</label>
-            {current.stato === "noleggiato" || current.stato === "da_pulire" ? (
-              <>
-                <select value={form.stato} disabled>
-                  <option value={current.stato}>{STATUS_LABEL[current.stato]}</option>
-                </select>
-                <p className="hint" style={{ margin: "4px 0 0" }}>
-                  Usa il pulsante nella scheda ({current.stato === "noleggiato" ? "Segna restituito" : "Segna sanificato"})
-                  per cambiarlo: cambia anche i dati del cliente e lo storico.
-                </p>
-              </>
-            ) : (
-              <select
-                value={form.stato}
-                onChange={(e) => setForm({ ...form, stato: e.target.value as DeviceStatus })}
-              >
-                {/* "Noleggiato" e "Da pulire" si raggiungono solo con il
-                    pulsante di ciclo vita nella scheda: portano con sé dati
-                    del cliente e una riga di storico che questo form da
-                    solo non scrive. */}
-                {STATUS_OPTIONS.filter((o) => o.key !== "noleggiato" && o.key !== "da_pulire").map((o) => (
-                  <option key={o.key} value={o.key}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
+        <div className="field">
+          <label htmlFor={id("sanificazione")}>Ultima sanificazione</label>
+          <input {...campo("sanificazione")} type="date" />
         </div>
-        <div className="field-row">
-          <div className="field">
-            <label>Marca</label>
-            <AutocompleteInput
-              value={form.marca}
-              onChange={(v) => setForm({ ...form, marca: v })}
-              options={marche.map((m) => ({ value: m }))}
-            />
+      </div>
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor={id("prezzoAcquisto")}>Prezzo di acquisto</label>
+          <div className="field-euro">
+            <span className="field-euro-sign" aria-hidden="true">
+              €
+            </span>
+            <input {...numerico("prezzoAcquisto")} />
           </div>
-          <div className="field">
-            <label>Modello</label>
-            <input value={form.modello} onChange={(e) => setForm({ ...form, modello: e.target.value })} />
-          </div>
+          {erroreNumero("prezzoAcquisto")}
         </div>
-        <div className="field-row">
-          <div className="field">
-            <label>Larghezza seduta (cm, se applicabile)</label>
-            <input
-              type="number"
-              value={form.larghezza ?? ""}
-              onChange={(e) =>
-                setForm({ ...form, larghezza: e.target.value ? Number(e.target.value) : null })
-              }
-            />
+        <div className="field">
+          <label htmlFor={id("prezzoVendita")}>Prezzo di vendita stimato</label>
+          <div className="field-euro">
+            <span className="field-euro-sign" aria-hidden="true">
+              €
+            </span>
+            <input {...numerico("prezzoVendita")} />
           </div>
-          <div className="field">
-            <label>Sanificazione (ultima)</label>
-            <input
-              type="date"
-              value={form.sanificazione ?? ""}
-              onChange={(e) => setForm({ ...form, sanificazione: e.target.value || null })}
-            />
-          </div>
+          {erroreNumero("prezzoVendita")}
         </div>
-        <div className="field-row">
-          <div className="field">
-            <label>Data primo noleggio (ausilio nuovo)</label>
-            <input
-              type="date"
-              value={form.dataPrimoNoleggio ?? ""}
-              onChange={(e) => setForm({ ...form, dataPrimoNoleggio: e.target.value || null })}
-            />
-            <p className="hint" style={{ margin: "4px 0 0" }}>
-              Quando l&apos;ausilio è stato noleggiato per la prima volta in assoluto. Diversa
-              dalla data del noleggio in corso (quella si vede più sotto, tra i dati del cliente
-              attuale, e si aggiorna a ogni nuovo noleggio).
-            </p>
-          </div>
+      </div>
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor={id("dataPrimoNoleggio")}>Primo noleggio in assoluto</label>
+          <input {...campo("dataPrimoNoleggio")} type="date" />
+          <p className="hint">Quando l&apos;ausilio, da nuovo, è uscito la prima volta. Non cambia più.</p>
         </div>
-        <div className="field-row">
+        {isNew ? (
           <div className="field">
-            <label>Prezzo di acquisto</label>
-            <div className="field-euro">
-              <span className="field-euro-sign" aria-hidden="true">€</span>
-              <input
-                type="text"
-                inputMode="decimal"
-                value={prezzoAcquistoText}
-                onChange={(e) => {
-                  setPrezzoAcquistoText(e.target.value);
-                  setForm({ ...form, prezzoAcquisto: parseNumero(e.target.value) });
-                }}
-                onBlur={() => setPrezzoAcquistoText(fmtEuroInput(parseNumero(prezzoAcquistoText)))}
-              />
-            </div>
-          </div>
-          <div className="field">
-            <label>Prezzo di vendita stimato</label>
-            <div className="field-euro">
-              <span className="field-euro-sign" aria-hidden="true">€</span>
-              <input
-                type="text"
-                inputMode="decimal"
-                value={prezzoVenditaText}
-                onChange={(e) => {
-                  setPrezzoVenditaText(e.target.value);
-                  setForm({ ...form, prezzoVendita: parseNumero(e.target.value) });
-                }}
-                onBlur={() => setPrezzoVenditaText(fmtEuroInput(parseNumero(prezzoVenditaText)))}
-              />
-            </div>
-          </div>
-        </div>
-        {current.stato === "noleggiato" ? (
-          // Sola lettura di proposito: questi dati si scrivono con
-          // "Noleggia"/"Segna restituito", che registrano anche lo
-          // storico e l'anagrafica clienti. Modificarli qui li
-          // cambierebbe sulla scheda senza lasciarne traccia da nessuna
-          // parte, disallineando magazzino e storico. La data di rientro
-          // prevista fa eccezione: vedi handleUpdateAlPrevisto.
-          <div className="rental-readonly">
-            <b>Noleggio in corso</b>
-            <div>
-              {form.cliente || "—"}
-              {form.telefono ? ` · ${form.telefono}` : ""}
-              {form.contratto ? ` · n. noleggio ${form.contratto}` : ""}
-              {form.dal ? ` · dal ${fmtDate(form.dal)} (noleggio attuale)` : ""}
-            </div>
-            <p className="hint" style={{ margin: "6px 0 0" }}>
-              Per correggere questi dati, usa &quot;Segna restituito&quot; e poi
-              &quot;Noleggia&quot; di nuovo con i dati giusti.
-            </p>
-            <div className="field-row" style={{ marginTop: 10, alignItems: "flex-end" }}>
-              <div className="field">
-                <label>Rientro previsto</label>
-                <input
-                  type="date"
-                  value={alPrevistoDraft}
-                  onChange={(e) => setAlPrevistoDraft(e.target.value)}
-                />
-              </div>
-              <div className="card-actions" style={{ marginTop: 0 }}>
-                <button
-                  className="btn"
-                  type="button"
-                  disabled={savingAlPrevisto || alPrevistoDraft === (current.alPrevisto ?? "")}
-                  onClick={() => handleUpdateAlPrevisto(alPrevistoDraft)}
-                >
-                  {savingAlPrevisto ? "Salvataggio…" : "Aggiorna data"}
+            <span className="mag-etichetta">Foto (facoltativa)</span>
+            <div className="mag-foto-nuova">
+              {nuovaFoto ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={nuovaFoto.url} alt="Anteprima della foto scelta" />
+              ) : null}
+              <label className="btn mag-file">
+                {nuovaFoto ? "Cambia foto" : "Scegli o scatta"}
+                <input type="file" accept="image/*" onChange={handlePhotoUpload} />
+              </label>
+              {nuovaFoto ? (
+                <button type="button" className="btn ghost" onClick={() => setNuovaFoto(null)}>
+                  Togli
                 </button>
-                {current.alPrevisto ? (
-                  <button
-                    className="btn"
-                    type="button"
-                    disabled={savingAlPrevisto}
-                    onClick={() => handleUpdateAlPrevisto("")}
-                  >
-                    Rimuovi scadenza
-                  </button>
-                ) : null}
-              </div>
+              ) : null}
             </div>
-            <p className="hint" style={{ margin: "6px 0 0" }}>
-              A differenza degli altri dati, questa data si può correggere in qualsiasi
-              momento (es. dopo una visita di controllo che allunga la prescrizione).
-            </p>
+          </div>
+        ) : device.dataInserimento ? (
+          <div className="field">
+            <span className="mag-etichetta">In magazzino dal</span>
+            <p className="mag-valore">{fmtDate(device.dataInserimento)}</p>
           </div>
         ) : null}
-        <div className="field">
-          <label>Nota</label>
-          <textarea
-            rows={2}
-            value={form.nota ?? ""}
-            onChange={(e) => setForm({ ...form, nota: e.target.value || null })}
-          />
-        </div>
+      </div>
+      <div className="field">
+        <label htmlFor={id("nota")}>Nota interna</label>
+        <textarea {...campo("nota")} rows={3} placeholder="Difetti, pezzi da ordinare, accessori…" />
+      </div>
 
-        <div className="field">
-          <label>Foto</label>
-          {!isNew ? (
-            <div className="photo-field">
-              {form.foto ? (
-                // La preview è un data URI della foto appena caricata o già salvata: non
-                // passa dal loader remoto di next/image e non genera richieste aggiuntive.
-                // eslint-disable-next-line @next/next/no-img-element
-                <img className="photo-preview" src={form.foto} alt={`Foto ${form.codice}`} decoding="async" />
-              ) : null}
-              <div className="card-actions" style={{ marginTop: 0 }}>
-                <label className="btn">
-                  {uploadingPhoto ? "Caricamento…" : form.foto ? "Cambia foto" : "Carica foto"}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handlePhotoUpload}
-                    disabled={uploadingPhoto}
-                    style={{ display: "none" }}
-                  />
-                </label>
-                {form.foto ? (
-                  <button
-                    className="btn danger"
-                    type="button"
-                    onClick={handlePhotoRemove}
-                    disabled={uploadingPhoto}
-                  >
-                    Rimuovi foto
-                  </button>
-                ) : null}
-              </div>
-            </div>
-          ) : (
-            <p className="hint">Salva il dispositivo per poter caricare una foto.</p>
-          )}
-        </div>
-
-        <div className="card-actions">
-          <button className="btn primary" type="submit" disabled={saving}>
-            {saving ? "Salvataggio…" : isNew ? "Aggiungi dispositivo" : "Salva modifiche"}
-          </button>
-        </div>
-      </form>
-      ) : null}
-
-      {!isNew && tab === "galleria" ? (
-        <div className="detail-section">
-          <h2>Galleria foto ({gallery.length}/{MAX_GALLERY_PHOTOS})</h2>
-          <p className="hint" style={{ marginBottom: 10 }}>
-            Foto aggiuntive oltre a quella principale (es. laterale, etichetta, un difetto
-            da documentare). Ogni foto ha un&apos;etichetta libera facoltativa.
-          </p>
-          {gallery.length > 0 ? (
-            <div className="gallery-grid">
-              {gallery.map((p) => (
-                <div key={p.id} className="gallery-item">
-                  {/* L'elenco non porta più l'immagine (vedi photos.ts):
-                      questa richiesta separata scarica solo questa foto,
-                      non tutta la galleria di tutti i dispositivi. */}
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={`/api/dispositivi/${encodeURIComponent(current.codice)}/galleria/${p.id}`}
-                    alt={p.tipo || "Foto"}
-                    className="gallery-thumb"
-                    loading="lazy"
-                  />
-                  <div className="gallery-caption">{p.tipo || "—"}</div>
-                  <button
-                    className="btn danger"
-                    type="button"
-                    onClick={() => handleGalleryRemove(p.id)}
-                    disabled={uploadingGallery}
-                  >
-                    Rimuovi
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="hint">Nessuna foto aggiuntiva.</p>
-          )}
-          {gallery.length < MAX_GALLERY_PHOTOS ? (
-            <div className="card-actions" style={{ marginTop: 12 }}>
-              <input
-                className="input-inline"
-                value={galleryTipo}
-                onChange={(e) => setGalleryTipo(e.target.value)}
-                placeholder="Etichetta (facoltativa): es. Laterale, Etichetta, Difetto…"
-                style={{ maxWidth: 280 }}
-              />
-              <label className="btn">
-                {uploadingGallery ? "Caricamento…" : "Aggiungi foto"}
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleGalleryUpload}
-                  disabled={uploadingGallery}
-                  style={{ display: "none" }}
-                />
-              </label>
-            </div>
-          ) : (
-            <p className="hint">
-              Limite di {MAX_GALLERY_PHOTOS} foto raggiunto: rimuovine una per aggiungerne altre.
-            </p>
-          )}
-        </div>
-      ) : null}
-
-      {!isNew && tab === "storico" ? (
-        <div className="detail-section">
-          <h2>Storico</h2>
-          {events === null ? <p className="hint">Caricamento…</p> : null}
-          {events && events.length === 0 ? (
-            <p className="hint">Nessun evento registrato per questo dispositivo.</p>
-          ) : null}
-          {events && events.length > 0 ? (
-            <div className="admin-table-wrap">
-              <table className="admin-table">
-                <thead>
-                  <tr>
-                    <th>Data</th>
-                    <th>Evento</th>
-                    <th>Cliente</th>
-                    <th>Telefono</th>
-                    <th>N. Noleggio</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {events.map((e, i) => (
-                    <tr key={i}>
-                      <td>{fmtDate(e.data)}</td>
-                      <td>
-                        <span
-                          className={`pill ${
-                            e.evento === "noleggio"
-                              ? "noleggiato"
-                              : e.evento === "restituzione"
-                                ? "da_pulire"
-                                : "disponibile"
-                          }`}
-                        >
-                          {EVENT_LABEL[e.evento]}
-                        </span>
-                      </td>
-                      <td>{e.cliente ?? "—"}</td>
-                      <td>{e.telefono ?? "—"}</td>
-                      <td>{e.contratto ?? "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {!isNew ? (
-        <div className="archive-zone">
-          {current.archiviato ? (
-            <>
-              <p className="hint" style={{ margin: "0 0 8px" }}>
-                Dispositivo archiviato come <b>{ARCHIVE_LABEL[current.archiviato]}</b>: nascosto
-                dalle viste normali, ma lo storico noleggi resta consultabile qui sopra.
-              </p>
-              <button className="btn" type="button" onClick={handleUnarchive} disabled={saving}>
-                Ripristina in magazzino
-              </button>
-            </>
-          ) : current.stato === "noleggiato" ? (
-            <p className="hint" style={{ margin: 0 }}>
-              Non puoi archiviare un dispositivo attualmente noleggiato: segna prima il rientro.
-            </p>
-          ) : (
-            <>
-              <p className="hint" style={{ margin: "0 0 8px" }}>
-                Segna questo dispositivo come venduto o rottamato: esce dal magazzino attivo, ma
-                resta consultabile con tutto il suo storico.
-              </p>
-              <div className="card-actions" style={{ marginTop: 0 }}>
-                <button className="btn" type="button" onClick={() => handleArchive("venduto")} disabled={saving}>
-                  Segna come venduto
-                </button>
-                <button className="btn" type="button" onClick={() => handleArchive("rottamato")} disabled={saving}>
-                  Segna come rottamato
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      ) : null}
-
-      {!isNew ? (
-        // Isolata dalle azioni non distruttive (ora nella sidebar): un click
-        // qui non si annulla, resta a un dito di distanza dal resto.
-        <div className="danger-zone">
-          {!confirmingDelete ? (
-            <button
-              className="btn danger"
-              type="button"
-              onClick={() => {
-                setDeleteConfirmText("");
-                setConfirmingDelete(true);
-              }}
-              disabled={saving}
-            >
-              Elimina dispositivo
+      {isNew || cambiati.length > 0 ? (
+        <div className="mag-salva">
+          {isNew ? (
+            <button className="btn" type="submit" value="ancora" disabled={saving}>
+              {occupato === "salva-ancora" ? "Salvataggio…" : "Aggiungi e crea un altro uguale"}
             </button>
           ) : (
-            <div className="delete-confirm">
-              <p className="hint" style={{ margin: "0 0 8px" }}>
-                Azione irreversibile. Per confermare, scrivi il codice{" "}
-                <b>{form.codice}</b> qui sotto.
+            <>
+              <span>Modifiche non salvate</span>
+              <button className="btn" type="button" onClick={() => setBozza(bozzaDa(salvato))} disabled={saving}>
+                Annulla
+              </button>
+            </>
+          )}
+          <button className="btn primary" type="submit" disabled={saving}>
+            {occupato === "salva" ? "Salvataggio…" : isNew ? "Aggiungi ausilio" : "Salva modifiche"}
+          </button>
+        </div>
+      ) : null}
+    </form>
+  );
+
+  const altreOperazioni = (
+    <details className="mag-altro">
+      <summary>Vendita, rottamazione o eliminazione</summary>
+      {device.stato === "noleggiato" && !device.archiviato ? (
+        <p className="hint">L&apos;ausilio è a noleggio: segna prima il rientro.</p>
+      ) : (
+        <>
+          {device.archiviato ? (
+            <div className="mag-altro-blocco">
+              <p>
+                Archiviato come <b>{ARCHIVE_LABEL[device.archiviato].toLowerCase()}</b>
+                {device.dataArchiviazione ? ` il ${fmtDate(device.dataArchiviazione)}` : ""}.
               </p>
+              <button className="btn" type="button" onClick={handleUnarchive} disabled={saving}>
+                Riporta in magazzino
+              </button>
+            </div>
+          ) : (
+            <div className="mag-altro-blocco">
+              <p>Esce dal magazzino attivo, ma resta consultabile con tutto il suo storico.</p>
+              <button className="btn" type="button" onClick={() => handleArchive("venduto")} disabled={saving}>
+                Segna come venduto
+              </button>
+              <button className="btn" type="button" onClick={() => handleArchive("rottamato")} disabled={saving}>
+                Segna come rottamato
+              </button>
+            </div>
+          )}
+          {!confirmingDelete ? (
+            <div className="mag-altro-blocco">
+              <p>Solo per una scheda inserita per errore: elimina anche le sue foto.</p>
+              <button
+                className="btn danger"
+                type="button"
+                onClick={() => {
+                  setDeleteConfirmText("");
+                  setConfirmingDelete(true);
+                }}
+                disabled={saving}
+              >
+                Elimina scheda
+              </button>
+            </div>
+          ) : (
+            <div className="delete-confirm">
+              <label htmlFor={id("elimina")}>
+                Non si può annullare. Per confermare scrivi il codice <b>{device.codice}</b>.
+              </label>
               <div className="card-actions">
                 <input
+                  id={id("elimina")}
                   className="input-inline"
                   value={deleteConfirmText}
                   onChange={(e) => setDeleteConfirmText(e.target.value)}
-                  placeholder={form.codice}
+                  autoComplete="off"
                   autoFocus
-                  style={{ maxWidth: 200 }}
                 />
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={() => setConfirmingDelete(false)}
-                  disabled={saving}
-                >
+                <button className="btn" type="button" onClick={() => setConfirmingDelete(false)} disabled={saving}>
                   Annulla
                 </button>
                 <button
                   className="btn danger"
                   type="button"
                   onClick={handleDelete}
-                  disabled={saving || deleteConfirmText.trim() !== form.codice}
+                  disabled={saving || deleteConfirmText.trim().toLowerCase() !== device.codice.trim().toLowerCase()}
                 >
-                  {saving ? "Eliminazione…" : "Conferma eliminazione definitiva"}
+                  {occupato === "elimina" ? "Eliminazione…" : "Elimina definitivamente"}
                 </button>
               </div>
             </div>
           )}
+        </>
+      )}
+    </details>
+  );
+
+  const schedaFoto = (
+    <div className="mag-foto">
+      <h4>Foto principale</h4>
+      <p className="hint">È quella che si vede negli elenchi e al banco.</p>
+      <div className="mag-foto-principale">
+        {foto ? (
+          <button type="button" onClick={() => setIngrandita({ src: foto, alt: etichettaFoto })} aria-label="Ingrandisci la foto">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={foto} alt={etichettaFoto} decoding="async" />
+          </button>
+        ) : null}
+        <div className="card-actions">
+          <label className={`btn mag-file ${saving ? "fermo" : ""}`}>
+            {occupato === "foto" ? "Un attimo…" : foto ? "Cambia foto" : "Scegli o scatta"}
+            <input type="file" accept="image/*" onChange={handlePhotoUpload} disabled={saving} />
+          </label>
+          {device.foto ? (
+            <button className="btn danger" type="button" onClick={handlePhotoRemove} disabled={saving}>
+              Rimuovi
+            </button>
+          ) : null}
         </div>
+      </div>
+
+      <h4>
+        Altre foto{Array.isArray(gallery) ? ` (${gallery.length} di ${MAX_GALLERY_PHOTOS})` : ""}
+      </h4>
+      <p className="hint">Etichetta, numero di serie, un difetto da documentare…</p>
+      {gallery === null ? <p className="hint">Caricamento…</p> : null}
+      {gallery === "errore" ? (
+        <p className="mag-riprova-riga">
+          Le foto non si sono caricate.{" "}
+          <button type="button" className="btn" onClick={() => apriTab("foto")}>
+            Riprova
+          </button>
+        </p>
+      ) : null}
+      {Array.isArray(gallery) ? (
+        <>
+          {gallery.length > 0 ? (
+            <ul className="mag-galleria">
+              {gallery.map((p) => {
+                // L'elenco non porta l'immagine (vedi photos.ts): ogni foto
+                // si scarica da sola, e solo quando arriva a schermo.
+                const src = `${base}/galleria/${encodeURIComponent(p.id)}`;
+                const alt = p.tipo || `Foto di ${device.codice}`;
+                return (
+                  <li key={p.id}>
+                    <button type="button" onClick={() => setIngrandita({ src, alt })} aria-label={`Ingrandisci: ${alt}`}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={src} alt={alt} loading="lazy" />
+                    </button>
+                    <span>
+                      {p.tipo || "Senza etichetta"}
+                      {p.data ? <small>{fmtDate(p.data)}</small> : null}
+                    </span>
+                    <button className="btn danger" type="button" onClick={() => handleGalleryRemove(p.id)} disabled={saving}>
+                      Rimuovi
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+          {gallery.length < MAX_GALLERY_PHOTOS ? (
+            <div className="card-actions">
+              <input
+                className="input-inline"
+                aria-label="Etichetta della foto da aggiungere (facoltativa)"
+                value={galleryTipo}
+                onChange={(e) => setGalleryTipo(e.target.value)}
+                placeholder="Etichetta, es. Difetto"
+                maxLength={60}
+              />
+              <label className={`btn mag-file ${saving ? "fermo" : ""}`}>
+                {occupato === "galleria" ? "Un attimo…" : "Aggiungi foto"}
+                <input type="file" accept="image/*" multiple onChange={handleGalleryUpload} disabled={saving} />
+              </label>
+            </div>
+          ) : (
+            <p className="hint">Hai raggiunto il massimo: rimuovi una foto per aggiungerne altre.</p>
+          )}
+        </>
       ) : null}
     </div>
   );
 
+  const schedaStorico = (
+    <div className="mag-storico">
+      {events === null ? <p className="hint">Caricamento…</p> : null}
+      {events === "errore" ? (
+        <p className="mag-riprova-riga">
+          Lo storico non si è caricato.{" "}
+          <button type="button" className="btn" onClick={() => apriTab("storico")}>
+            Riprova
+          </button>
+        </p>
+      ) : null}
+      {Array.isArray(events) && events.length === 0 ? (
+        <p className="hint">Ancora nessun movimento per questo ausilio.</p>
+      ) : null}
+      {Array.isArray(events) && events.length > 0 ? (
+        <ol>
+          {events.map((e, i) => (
+            <li key={i}>
+              <time dateTime={e.data}>{fmtDate(e.data)}</time>
+              <span className={`pill ${EVENTO[e.evento].pill}`}>{EVENTO[e.evento].label}</span>
+              <span className="mag-storico-testo">
+                {e.cliente ? <b>{e.cliente}</b> : null}
+                {[e.telefono, e.contratto ? `noleggio n. ${e.contratto}` : null].filter(Boolean).join(" · ")}
+              </span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+    </div>
+  );
+
+  const giorniRientro = giorniA(device.alPrevisto);
+  const giorniFuori = giorniDa(device.dal);
+  const noleggioInCorso =
+    device.stato === "noleggiato" && !device.archiviato ? (
+      // Sola lettura di proposito: questi dati si scrivono con
+      // "Noleggia"/"Segna restituito", che registrano anche lo storico e
+      // l'anagrafica clienti. La data di rientro fa eccezione (salvaRientro).
+      <section className="mag-noleggio" aria-label="Noleggio in corso">
+        <div className="mag-noleggio-testa">
+          <div>
+            {device.cliente ? (
+              <Link href={`/clienti/${encodeURIComponent(device.cliente)}`}>{device.cliente}</Link>
+            ) : (
+              <b>Cliente non indicato</b>
+            )}
+            {device.telefono ? <a href={`tel:${device.telefono.replace(/[^\d+]/g, "")}`}>{device.telefono}</a> : null}
+          </div>
+          {giorniRientro != null && giorniRientro < 0 ? (
+            <span className="mag-rientro scaduto">
+              scaduto da {giorniRientro === -1 ? "1 giorno" : `${-giorniRientro} giorni`}
+            </span>
+          ) : giorniRientro === 0 ? (
+            <span className="mag-rientro vicino">rientro oggi</span>
+          ) : null}
+        </div>
+        <p>
+          {[
+            device.contratto ? `Noleggio n. ${device.contratto}` : null,
+            device.dal
+              ? `dal ${fmtDate(device.dal)}${giorniFuori != null && giorniFuori > 0 ? ` (${giorniFuori === 1 ? "1 giorno" : `${giorniFuori} giorni`})` : ""}`
+              : null,
+            device.tariffaApplicata != null
+              ? `${fmtEuro(device.tariffaApplicata)} ${device.tariffaUnita === "settimana" ? "a settimana" : "al giorno"}`
+              : null,
+            device.costoConsegna ? `consegna ${fmtEuro(device.costoConsegna)}` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+        {device.notaTariffa ? <p>{device.notaTariffa}</p> : null}
+        {device.notaNoleggio ? <p className="mag-noleggio-nota">{device.notaNoleggio}</p> : null}
+        <div className="mag-noleggio-rientro">
+          <label htmlFor={id("rientro")}>Rientro previsto</label>
+          <input
+            id={id("rientro")}
+            className="input-inline"
+            type="date"
+            min={device.dal ?? undefined}
+            value={alPrevisto}
+            onChange={(e) => setAlPrevisto(e.target.value)}
+          />
+          {rientroCambiato ? (
+            <button className="btn primary" type="button" disabled={saving} onClick={() => salvaRientro(alPrevisto)}>
+              {occupato === "rientro" ? "Salvataggio…" : "Salva data"}
+            </button>
+          ) : (
+            <button
+              className="btn"
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                // Proroga: dalla scadenza se è futura, altrimenti da oggi.
+                const oggi = todayIso();
+                setAlPrevisto(addDaysIso(alPrevisto > oggi ? alPrevisto : oggi, 30));
+              }}
+            >
+              Proroga 30 giorni
+            </button>
+          )}
+        </div>
+        <p className="hint">
+          Per correggere cliente o tariffa segna il rientro e registra di nuovo il noleggio con i dati giusti.
+        </p>
+      </section>
+    ) : null;
+
   return (
     <>
-      <div className="modal-overlay" role="presentation" onClick={onClose}>
+      <div
+        className="modal-overlay"
+        role="presentation"
+        // Chiude solo se il click è nato fuori: trascinando per selezionare un
+        // testo e lasciando il mouse sullo sfondo, la scheda si chiudeva.
+        onMouseDown={(e) => {
+          premutoFuori.current = e.target === e.currentTarget;
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget && premutoFuori.current) void chiudi();
+        }}
+      >
         <div
           ref={dialogRef}
-          className={`modal wide ${!isNew ? "has-sidebar" : ""}`}
+          className={`modal wide mag-scheda ${!isNew ? "has-sidebar" : ""}`}
           role="dialog"
           aria-modal="true"
-          aria-labelledby="device-detail-title"
-          onClick={(e) => e.stopPropagation()}
+          aria-labelledby={id("titolo")}
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            // Con i suggerimenti aperti Esc chiude quelli, non la scheda.
+            if (e.key === "Escape" && (e.target as HTMLElement).closest(".autocomplete")?.querySelector(".autocomplete-menu")) {
+              e.stopPropagation();
+            }
+          }}
         >
           <div className="modal-head">
-            <h3 id="device-detail-title">
-              {isNew ? "Nuovo dispositivo" : `${form.codice} — ${form.marca} ${form.modello}`}
+            <h3 id={id("titolo")}>
+              {isNew ? (
+                "Nuovo ausilio"
+              ) : (
+                <>
+                  <span className="mag-titolo-codice">{device.codice}</span> {nome}
+                </>
+              )}
             </h3>
-            <button className="modal-close" onClick={onClose} aria-label="Chiudi" type="button">
+            <button className="modal-close" onClick={() => void chiudi()} aria-label="Chiudi" type="button">
               ×
             </button>
           </div>
 
-          {error ? <div className="banner error">{error}</div> : null}
+          {error ? (
+            <div className="banner error" role="alert" ref={erroreRef}>
+              {error}
+            </div>
+          ) : null}
 
           {isNew ? (
-            mainContent
+            moduloDati
           ) : (
-            <div className="detail-layout">
-              {sidebar}
-              {mainContent}
+            <div className="mag-colonne">
+              {riepilogo}
+              <div className="mag-principale">
+                {inNoleggio ? (
+                  <ModuloNoleggio
+                    formRef={noleggioRef}
+                    device={device}
+                    tariffe={tariffe}
+                    clienti={clienti}
+                    occupato={occupato === "noleggio"}
+                    onAnnulla={() => setRenting(false)}
+                    onConferma={(dati) =>
+                      void esegui("noleggio", async () => {
+                        noleggioConfermato(
+                          (await chiama(`${base}/eventi?foto=no`, json("POST", { tipo: "noleggio", ...dati }))).devices
+                        );
+                      })
+                    }
+                  />
+                ) : (
+                  <>
+                    <div className="chips mag-tab" role="group" aria-label="Sezioni della scheda">
+                      {MODAL_TABS.map((t) => (
+                        <button
+                          key={t.key}
+                          type="button"
+                          aria-pressed={tab === t.key}
+                          className={`chip ${tab === t.key ? "active" : ""}`}
+                          onClick={() => apriTab(t.key)}
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                    </div>
+                    {tab === "dati" ? (
+                      <>
+                        {noleggioInCorso}
+                        {moduloDati}
+                        {altreOperazioni}
+                      </>
+                    ) : null}
+                    {tab === "foto" ? schedaFoto : null}
+                    {tab === "storico" ? schedaStorico : null}
+                  </>
+                )}
+              </div>
             </div>
           )}
         </div>
       </div>
 
-      {showDoc ? (
-        <DocumentPanel device={docDevice} forcedTipo={docForcedTipo} onClose={() => setShowDoc(false)} />
+      {ingrandita ? <FotoGrande {...ingrandita} onClose={() => setIngrandita(null)} /> : null}
+      {documento ? (
+        <DocumentPanel device={documento.device} forcedTipo={documento.tipo} onClose={() => setDocumento(null)} />
       ) : null}
       <Toast message={toast} />
     </>
+  );
+}
+
+interface ModuloNoleggioProps {
+  formRef: React.RefObject<HTMLFormElement | null>;
+  device: Device;
+  tariffe: Tariffa[];
+  clienti: { nome: string; telefono: string | null }[];
+  occupato: boolean;
+  onAnnulla: () => void;
+  onConferma: (dati: Record<string, unknown>) => void;
+}
+
+/** "Noleggia" dalla scheda: prende il posto dei tab, così si vede solo quello
+ * che serve per consegnare l'ausilio. */
+function ModuloNoleggio({ formRef, device, tariffe, clienti, occupato, onAnnulla, onConferma }: ModuloNoleggioProps) {
+  const uid = useId();
+  const id = (campo: string) => `${uid}-${campo}`;
+  const tariffa = findTariffa(tariffe, device.categoria, device.sottocategoria);
+  const tariffaGenerica = sottocategoriaSenzaTariffaSpecifica(tariffe, device.categoria, device.sottocategoria);
+  const [cliente, setCliente] = useState("");
+  const [telefono, setTelefono] = useState("");
+  const recapito = useIndirizzoCliente(clienti);
+  const [dal, setDal] = useState(todayIso());
+  const [nota, setNota] = useState("");
+  // Prefillati dal tariffario, ma modificabili per questo singolo noleggio
+  // (es. uno sconto concordato): vedi anche QuickRentModal, stessa idea.
+  const [prezzo, setPrezzo] = useState(tariffa ? fmtEuroInput(tariffa.importo) : "");
+  const [consegna, setConsegna] = useState(tariffa?.costoConsegna != null ? fmtEuroInput(tariffa.costoConsegna) : "");
+  // L'unità è quella del tariffario; si sceglie solo dove una tariffa non c'è.
+  const [unitaScelta, setUnitaScelta] = useState<TariffaUnita>("giorno");
+  const unita = tariffa?.unita ?? unitaScelta;
+  const [provato, setProvato] = useState(false);
+
+  const importo = parseNumero(prezzo);
+  const prezzoSbagliato = numeroSbagliato(prezzo);
+  const consegnaSbagliata = numeroSbagliato(consegna);
+  const senzaCliente = provato && !cliente.trim();
+  // Il rientro previsto non è un campo del modulo (vedi devices.ts, rentDevice
+  // lo calcola da sé a 30 giorni): qui si dice soltanto quale sarà.
+  const totale = importo != null && importo > 0 ? calcolaTotale(importo, unita, 30) : null;
+
+  return (
+    <form
+      ref={formRef}
+      className="mag-modulo-noleggio"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        setProvato(true);
+        const primo = !cliente.trim() ? "cliente" : !dal ? "dal" : prezzoSbagliato ? "prezzo" : consegnaSbagliata ? "consegna" : null;
+        if (primo) {
+          document.getElementById(id(primo))?.focus();
+          return;
+        }
+        const conTariffa = importo != null && importo > 0;
+        onConferma({
+          cliente: cliente.trim(),
+          telefono: telefono.trim(),
+          ...recapito.valori,
+          dal,
+          alPrevisto: null,
+          tariffaApplicata: conTariffa ? importo : null,
+          tariffaUnita: conTariffa ? unita : null,
+          costoConsegna: parseNumero(consegna),
+          notaTariffa: tariffa?.nota ?? null,
+          notaNoleggio: nota.trim() || null,
+        });
+      }}
+      onKeyDown={(e) => {
+        const tag = (e.target as HTMLElement).tagName;
+        if (e.key === "Enter" && tag !== "TEXTAREA" && tag !== "BUTTON") e.preventDefault();
+      }}
+    >
+      <h4>Noleggia a un cliente</h4>
+      <div className="field-row">
+        <div className="field" onBlur={() => void recapito.cerca(cliente)}>
+          <label htmlFor={id("cliente")}>Cliente</label>
+          <AutocompleteInput
+            id={id("cliente")}
+            value={cliente}
+            onChange={setCliente}
+            options={clienti.map((c) => ({ value: c.nome, sublabel: c.telefono }))}
+            onSelect={(o) => {
+              void recapito.cerca(o.value);
+              // Non sovrascrive un telefono già scritto a mano.
+              if (!telefono) {
+                const match = clienti.find((c) => c.nome === o.value);
+                if (match?.telefono) setTelefono(match.telefono);
+              }
+            }}
+            placeholder="Nome e cognome"
+            autoFocus
+          />
+          {senzaCliente ? <p className="mag-errore-campo">Scrivi il nome del cliente.</p> : null}
+        </div>
+        <div className="field">
+          <label htmlFor={id("telefono")}>Telefono</label>
+          <input
+            id={id("telefono")}
+            type="tel"
+            value={telefono}
+            onChange={(e) => setTelefono(e.target.value)}
+            maxLength={100}
+            autoComplete="off"
+          />
+        </div>
+      </div>
+
+      <CampiIndirizzo id={id("rec")} valori={recapito.valori} onChange={recapito.setValori} disabled={occupato} />
+
+      {tariffaGenerica ? (
+        <div className="banner mag-avvertenza">
+          Per il tipo “{device.sottocategoria}” non c&apos;è una tariffa: uso quella generale di “{device.categoria}”. Se è
+          un refuso, si corregge in Impostazioni → Tariffe.
+        </div>
+      ) : null}
+      {!tariffa ? (
+        <p className="hint mag-senza-tariffa">
+          “{device.categoria}” non ha una tariffa in Impostazioni: scrivila qui, oppure lascia vuoto.
+        </p>
+      ) : null}
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor={id("prezzo")}>
+            {tariffa ? `Tariffa ${unita === "settimana" ? "a settimana" : "al giorno"}` : "Tariffa (facoltativa)"}
+          </label>
+          <div className="mag-prezzo">
+            <div className="field-euro">
+              <span className="field-euro-sign" aria-hidden="true">
+                €
+              </span>
+              <input
+                id={id("prezzo")}
+                value={prezzo}
+                onChange={(e) => setPrezzo(e.target.value)}
+                inputMode="decimal"
+                autoComplete="off"
+                aria-invalid={prezzoSbagliato || undefined}
+              />
+            </div>
+            {!tariffa ? (
+              <select
+                aria-label="Unità della tariffa"
+                value={unitaScelta}
+                onChange={(e) => setUnitaScelta(e.target.value as TariffaUnita)}
+              >
+                <option value="giorno">al giorno</option>
+                <option value="settimana">a settimana</option>
+              </select>
+            ) : null}
+          </div>
+          {prezzoSbagliato ? <p className="mag-errore-campo">Scrivi solo l&apos;importo, per esempio 3,50.</p> : null}
+          {tariffa?.nota ? <p className="hint">{tariffa.nota}</p> : null}
+        </div>
+        <div className="field">
+          <label htmlFor={id("consegna")}>Consegna (facoltativa)</label>
+          <div className="field-euro">
+            <span className="field-euro-sign" aria-hidden="true">
+              €
+            </span>
+            <input
+              id={id("consegna")}
+              value={consegna}
+              onChange={(e) => setConsegna(e.target.value)}
+              inputMode="decimal"
+              autoComplete="off"
+              aria-invalid={consegnaSbagliata || undefined}
+            />
+          </div>
+          {consegnaSbagliata ? <p className="mag-errore-campo">Scrivi solo l&apos;importo, per esempio 25.</p> : null}
+        </div>
+      </div>
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor={id("dal")}>Dal</label>
+          <input id={id("dal")} type="date" value={dal} onChange={(e) => setDal(e.target.value)} required />
+          {!dal ? <p className="mag-errore-campo">Indica da quando parte il noleggio.</p> : null}
+        </div>
+        <div className="field">
+          <span className="mag-etichetta">Rientro previsto</span>
+          <p className="mag-valore">
+            {dal ? fmtDate(addDaysIso(dal, 30)) : "—"}
+            <small>
+              30 giorni{totale != null ? `, circa ${fmtEuro(totale)}` : ""}. Si cambia poi dalla scheda.
+            </small>
+          </p>
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor={id("nota")}>Note sul noleggio (facoltative)</label>
+        <textarea
+          id={id("nota")}
+          value={nota}
+          onChange={(e) => setNota(e.target.value)}
+          placeholder="Es. consegna al piano 3, ritiro concordato per venerdì…"
+          rows={2}
+          maxLength={5000}
+        />
+      </div>
+      <div className="mag-salva">
+        <span>Il numero di noleggio si assegna da solo.</span>
+        <button className="btn" type="button" onClick={onAnnulla} disabled={occupato}>
+          Annulla
+        </button>
+        <button className="btn primary" type="submit" disabled={occupato}>
+          {occupato ? "Salvataggio…" : "Conferma noleggio"}
+        </button>
+      </div>
+    </form>
   );
 }

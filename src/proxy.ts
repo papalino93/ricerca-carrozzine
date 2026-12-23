@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth, safeEqual } from "@/lib/basic-auth";
-import { accountStillExists } from "@/lib/users";
-import { createSessionToken, needsRevalidation, readSessionToken, SESSION_COOKIE, SESSION_MAX_AGE } from "@/lib/session";
+import {
+  authCookieOptions,
+  needsRevalidation,
+  readSessionToken,
+  revalidateSession,
+  SESSION_COOKIE,
+  SESSION_MAX_AGE,
+} from "@/lib/session";
 
 const SITE_URL = "https://medical-center-scandicci.vercel.app";
 const TITLE = "Medical Center";
@@ -44,12 +50,39 @@ function previewHtml(pageUrl: string): string {
 </html>`;
 }
 
+/**
+ * Vero se una richiesta che modifica qualcosa arriva da un altro sito (CSRF):
+ * una pagina ostile aperta nello stesso browser potrebbe altrimenti far
+ * partire operazioni con le credenziali di chi sta lavorando.
+ *
+ * I browser dichiarano da soli la provenienza e le pagine non possono
+ * falsificarla. Si guarda prima Sec-Fetch-Site, poi Origin per i browser più
+ * vecchi. Se mancano entrambi non è un browser (curl, script, cron): lì non
+ * ci sono cookie altrui da sfruttare e si prosegue con i controlli normali.
+ */
+function isCrossSiteWrite(req: NextRequest): boolean {
+  if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return false;
+  const site = req.headers.get("sec-fetch-site");
+  if (site) return site !== "same-origin" && site !== "none";
+  const origin = req.headers.get("origin");
+  if (!origin) return false;
+  try {
+    return new URL(origin).host !== req.headers.get("host");
+  } catch {
+    return true; // Origin "null" o malformato
+  }
+}
+
 // L'intera applicazione richiede l'autenticazione: non esiste nessuna area
 // pubblica. Sono esclusi solo gli asset statici (icone, logo, immagine di
 // preview, manifest PWA) che il browser scarica prima di poter presentare
 // le credenziali e che non contengono dati aziendali, più la paginetta di
 // anteprima per i crawler social (vedi sopra).
 export default async function proxy(req: NextRequest) {
+  if (isCrossSiteWrite(req)) {
+    return NextResponse.json({ error: "Richiesta rifiutata: proviene da un altro sito." }, { status: 403 });
+  }
+
   // Vercel Cron chiama /api/backup una volta al giorno senza Basic Auth:
   // qui si lascia passare solo con il segreto giusto (la rotta lo verifica
   // di nuovo per conto suo — difesa in profondità, come le altre rotte
@@ -103,18 +136,13 @@ export default async function proxy(req: NextRequest) {
       return NextResponse.next();
     }
     try {
-      if (await accountStillExists(sessionPayload.username)) {
+      const renewed = await revalidateSession(sessionPayload);
+      if (renewed) {
         // Token rinnovato con un nuovo "verificato il": la prossima
         // rivalidazione sarà tra SESSION_REVALIDATE_MS, non alla
         // richiesta successiva.
         const res = NextResponse.next();
-        res.cookies.set(SESSION_COOKIE, createSessionToken(sessionPayload.username), {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === "production",
-          sameSite: "lax",
-          path: "/",
-          maxAge: SESSION_MAX_AGE,
-        });
+        res.cookies.set(SESSION_COOKIE, renewed, authCookieOptions(SESSION_MAX_AGE));
         return res;
       }
       sessionRevocata = true;
@@ -149,6 +177,7 @@ export default async function proxy(req: NextRequest) {
 
   const loginUrl = new URL("/login", req.url);
   loginUrl.searchParams.set("next", `${req.nextUrl.pathname}${req.nextUrl.search}`);
+  if (sessionRevocata) loginUrl.searchParams.set("motivo", "revocata");
   const res = NextResponse.redirect(loginUrl);
   if (sessionRevocata) res.cookies.delete(SESSION_COOKIE);
   return res;

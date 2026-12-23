@@ -1,5 +1,5 @@
 import "server-only";
-import { appendRow, readSheet, writeSheet } from "./sheets";
+import { appendRow, appendRows, readSheet, writeSheet } from "./sheets";
 import { normalizeName } from "./clients";
 
 export type HistoryEventType = "noleggio" | "restituzione" | "sanificazione" | "verifica";
@@ -37,10 +37,15 @@ const HEADER = [
   "Modello",
 ];
 
+const COL_CLIENTE = HEADER.indexOf("Cliente");
+
 const VALID_EVENTS: HistoryEventType[] = ["noleggio", "restituzione", "sanificazione", "verifica"];
 
 function toEvent(row: string[]): HistoryEvent {
-  const [data, codice, evento, cliente, telefono, contratto, nota, categoria, marca, modello] = row;
+  const [data, codice, eventoGrezzo, cliente, telefono, contratto, nota, categoria, marca, modello] = row;
+  // Una cella ritoccata a mano sul foglio ("Restituzione", " noleggio ") vale
+  // lo stesso: senza normalizzarla un rientro diventava un noleggio in più.
+  const evento = (eventoGrezzo ?? "").trim().toLowerCase();
   return {
     data: data ?? "",
     codice: codice ?? "",
@@ -87,21 +92,32 @@ export async function appendHistoryEvent(event: HistoryEvent): Promise<void> {
   await appendRow(TAB, toRow(event), HEADER);
 }
 
+/** Molti eventi con una sola scrittura (importazione dei noleggi da file). */
+export async function appendHistoryEvents(events: HistoryEvent[]): Promise<void> {
+  if (events.length > 0) await appendRows(TAB, events.map(toRow), HEADER);
+}
+
 /** Corregge il nome cliente su tutte le righe di storico, quando il nome
  * viene rinominato in anagrafica (vedi renameClient in clients.ts): senza
  * questo, cercare il cliente col nome corretto non troverebbe più i suoi
  * vecchi eventi. */
 export async function renameHistoryCliente(nomeAttuale: string, nuovoNome: string): Promise<number> {
   const rows = await readSheet(TAB);
-  const events = rows.slice(1).filter((row) => row.length > 0 && row[0]).map(toEvent);
   const target = normalizeName(nomeAttuale);
   let count = 0;
-  for (const e of events) {
-    if (e.cliente && normalizeName(e.cliente) === target) {
-      e.cliente = nuovoNome;
-      count++;
-    }
-  }
-  if (count > 0) await writeSheet(TAB, [HEADER, ...events.map(toRow)]);
+  // Si tocca solo la cella del nome e tutto il resto torna sul foglio così
+  // com'era: ricostruire le righe dagli eventi già interpretati cancellava
+  // quelle senza data e le eventuali colonne aggiunte a mano.
+  const aggiornate = rows.map((row, i) => {
+    // L'intestazione si completa soltanto: i fogli più vecchi non hanno
+    // ancora le colonne aggiunte in seguito.
+    if (i === 0) return row.length < HEADER.length ? HEADER : row;
+    if (!row[COL_CLIENTE] || normalizeName(row[COL_CLIENTE]) !== target) return row;
+    count++;
+    const nuova = [...row];
+    nuova[COL_CLIENTE] = nuovoNome;
+    return nuova;
+  });
+  if (count > 0) await writeSheet(TAB, aggiornate);
   return count;
 }

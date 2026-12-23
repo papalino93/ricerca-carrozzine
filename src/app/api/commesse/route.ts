@@ -1,16 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireBasicAuth } from "@/lib/basic-auth";
 import { registraAttivita } from "@/lib/attivita";
-import {
-  createCommessa,
-  deleteCommessa,
-  listCommesse,
-  updateCommessa,
-  type CommessaRecord,
-} from "@/lib/commesse";
+import { requireBasicAuth } from "@/lib/basic-auth";
+import { createCommessa, deleteCommessa, listCommesse, updateCommessa } from "@/lib/commesse";
 import { COMMESSA_STATUS_LABEL } from "@/lib/commesse-types";
+import { ErroreCommessa, leggiNuova, leggiPatch } from "@/lib/commesse-validazione";
 
 export const runtime = "nodejs";
+
+/** Un dato sbagliato (400) o una scheda che non c'è più (404) non sono
+ * guasti del server: solo il resto è un 500. */
+function rispostaErrore(err: unknown): NextResponse {
+  const status = err instanceof ErroreCommessa ? err.status : 500;
+  return NextResponse.json({ error: (err as Error).message }, { status });
+}
+
+async function leggiCorpo(req: NextRequest): Promise<unknown> {
+  try {
+    return await req.json();
+  } catch {
+    throw new ErroreCommessa("Richiesta non valida");
+  }
+}
 
 // Riservata all'amministrazione, sempre: a differenza dei dispositivi, le
 // commesse non hanno una vista pubblica (niente ricerca clienti su questo).
@@ -20,9 +30,9 @@ export async function GET(req: NextRequest) {
 
   try {
     const commesse = await listCommesse();
-    return NextResponse.json({ commesse });
+    return NextResponse.json({ commesse }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    return rispostaErrore(err);
   }
 }
 
@@ -33,45 +43,36 @@ export async function POST(req: NextRequest) {
   if (unauthorized) return unauthorized;
 
   try {
-    const body = (await req.json()) as Omit<CommessaRecord, "numero" | "stato" | "creata" | "puntiAssegnati">;
-    if (!body.cliente?.trim()) {
-      return NextResponse.json({ error: "Cliente obbligatorio" }, { status: 400 });
-    }
-    if (!body.telefono?.trim() && !body.cellulare?.trim()) {
-      return NextResponse.json({ error: "Telefono o cellulare obbligatorio" }, { status: 400 });
-    }
-    const commessa = await createCommessa(body);
-    registraAttivita(req, { azione: "Commessa creata", oggetto: `Commessa ${commessa.numero}` });
-    const commesse = await listCommesse();
-    return NextResponse.json({ commessa, commesse });
+    const creata = await createCommessa(leggiNuova(await leggiCorpo(req)));
+    registraAttivita(req, { azione: "Commessa creata", oggetto: `Commessa ${creata.commessa.numero}` });
+    return NextResponse.json(creata);
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    return rispostaErrore(err);
   }
 }
 
-// Aggiorna una commessa esistente (stato, esito, date di consegna/ritiro,
-// ecc.): il body deve contenere "numero" più i soli campi da cambiare.
+// Aggiorna una commessa esistente (stato, esito, dati): il body deve
+// contenere "numero" più i soli campi da cambiare. Le date di avviso e
+// ritiro le segna il server al cambio di stato, vedi updateCommessa.
 export async function PATCH(req: NextRequest) {
   const unauthorized = await requireBasicAuth(req);
   if (unauthorized) return unauthorized;
 
   try {
-    const body = (await req.json()) as { numero: string } & Partial<CommessaRecord>;
-    if (!body.numero) {
-      return NextResponse.json({ error: "Numero obbligatorio" }, { status: 400 });
-    }
-    const { numero, ...patch } = body;
-    await updateCommessa(numero, patch);
+    const body = await leggiCorpo(req);
+    const patch = leggiPatch(body);
+    const { numero } = body as { numero?: unknown };
+    if (typeof numero !== "string" || !numero) throw new ErroreCommessa("Numero obbligatorio");
+    const commesse = await updateCommessa(numero, patch);
     registraAttivita(req, {
       azione: "Commessa modificata",
       oggetto: `Commessa ${numero}`,
       dettaglio: patch.stato ? `Stato: ${COMMESSA_STATUS_LABEL[patch.stato] ?? patch.stato}` : undefined,
       accorpa: true,
     });
-    const commesse = await listCommesse();
     return NextResponse.json({ commesse });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    return rispostaErrore(err);
   }
 }
 
@@ -81,13 +82,11 @@ export async function DELETE(req: NextRequest) {
 
   try {
     const numero = req.nextUrl.searchParams.get("numero");
-    if (!numero) {
-      return NextResponse.json({ error: "Numero obbligatorio" }, { status: 400 });
-    }
+    if (!numero) throw new ErroreCommessa("Numero obbligatorio");
     const commesse = await deleteCommessa(numero);
     registraAttivita(req, { azione: "Commessa eliminata", oggetto: `Commessa ${numero}` });
     return NextResponse.json({ commesse });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    return rispostaErrore(err);
   }
 }

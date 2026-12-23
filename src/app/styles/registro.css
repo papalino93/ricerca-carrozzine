@@ -1,0 +1,288 @@
+/* Registro noleggi (admin/registro). */
+
+.registro-filtri-riga {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px 24px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.registro-conta {
+  margin-left: 3px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.registro-date {
+  display: flex;
+  gap: 12px;
+}
+
+.registro-date .field {
+  margin-bottom: 0;
+  min-width: 150px;
+}
+
+.registro-date .registro-periodo {
+  min-width: 170px;
+}
+
+.registro-avviso {
+  margin: 12px 0 0;
+  color: var(--broken-fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.registro-esito {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  margin-bottom: 8px;
+  padding: 0 6px;
+}
+
+.registro-esito p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.registro-elenco {
+  padding: 10px 14px;
+}
+
+/* Con sei colonne su due righe la tabella sta tutta nello schermo: può
+   andare a capo invece di uscire di lato. */
+table.registro-tabella td {
+  white-space: normal;
+  vertical-align: top;
+}
+
+table.registro-tabella tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.registro-ordina {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: -6px;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.registro-ordina:hover,
+th[aria-sort="ascending"] .registro-ordina,
+th[aria-sort="descending"] .registro-ordina {
+  color: var(--accent-ink);
+}
+
+.registro-tabella .registro-data {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.registro-secondario {
+  display: block;
+  margin-top: 3px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.registro-cliente a,
+.registro-ausilio a {
+  text-decoration: none;
+}
+
+.registro-cliente > a:first-child,
+.registro-ausilio a {
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.registro-cliente a:hover,
+.registro-ausilio a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.registro-tabella .pill {
+  display: inline-block;
+  margin-left: 0;
+  white-space: nowrap;
+}
+
+.registro-verbali a {
+  padding: 3px 0;
+  color: var(--accent);
+  font-weight: 700;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+
+.registro-verbali .verbale-links {
+  gap: 2px 14px;
+}
+
+.registro-nessuno {
+  color: var(--ink-soft);
+}
+
+.registro-altri {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 16px 0 8px;
+  border-top: 1px solid var(--line);
+}
+
+.registro-altri .registro-secondario {
+  margin: 0;
+}
+
+/* Su telefono ogni noleggio diventa una scheda: cliente e numero in testa,
+   il resto sotto, niente da scorrere di lato. */
+@media (max-width: 720px) {
+  .registro-filtri {
+    padding: 16px;
+  }
+
+  .registro-filtri-riga .chips {
+    width: 100%;
+    flex-wrap: nowrap;
+  }
+
+  .registro-filtri-riga .chip {
+    flex: 1 1 auto;
+    min-height: 42px;
+    padding: 8px 6px;
+    white-space: nowrap;
+  }
+
+  .registro-date {
+    display: grid;
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .registro-date .field,
+  .registro-date .registro-periodo {
+    min-width: 0;
+  }
+
+  .registro-date .registro-periodo {
+    grid-column: 1 / -1;
+  }
+
+  .registro-elenco {
+    padding: 0;
+    overflow: hidden;
+  }
+
+  table.registro-tabella,
+  table.registro-tabella tbody {
+    display: block;
+  }
+
+  /* Le intestazioni restano per chi usa un lettore di schermo. */
+  table.registro-tabella thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  table.registro-tabella tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "cliente numero"
+      "ausilio data"
+      "stato verbali";
+    gap: 10px 12px;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  table.registro-tabella tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  table.registro-tabella tbody td {
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .registro-numero {
+    grid-area: numero;
+    justify-self: end;
+  }
+
+  .registro-tabella .registro-data {
+    grid-area: data;
+    justify-self: end;
+    color: var(--ink-soft);
+  }
+
+  .registro-cliente {
+    grid-area: cliente;
+    font-size: 15px;
+  }
+
+  /* Il telefono si tocca per chiamare: area alta quanto un dito, senza
+     allargare la scheda. */
+  .registro-cliente a.registro-secondario {
+    width: fit-content;
+    margin: -4px 0 -8px;
+    padding: 10px 12px 10px 0;
+  }
+
+  .registro-ausilio {
+    grid-area: ausilio;
+  }
+
+  .registro-stato {
+    grid-area: stato;
+  }
+
+  .registro-verbali {
+    grid-area: verbali;
+    justify-self: end;
+    align-self: end;
+  }
+
+  .registro-verbali .verbale-links {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+
+  .registro-verbali a {
+    padding: 6px 0;
+  }
+
+  .registro-nessuno {
+    display: none;
+  }
+
+  .registro-altri {
+    padding: 16px;
+  }
+}

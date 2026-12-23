@@ -6,6 +6,10 @@
   --ink: #17301b;
   --ink-soft: #5c6b5e;
   --line: #e1e7df;
+  /* Contorno dei campi da compilare: più marcato di --line, che separa solo
+     dei riquadri. Un campo chiaro su fondo chiaro bordato con --line quasi
+     non si vedeva, soprattutto sugli schermi meno buoni. */
+  --line-field: #8c9b8f;
   --accent: #175c22;
   --accent-ink: #0f401a;
   --accent-bg: #e7f0e3;
@@ -21,7 +25,9 @@
   --rent-fg: #2f5a8a;
   --rent-bg: #e7eff7;
   --rent-line: #c6d8ec;
-  --clean-fg: #b4590a;
+  /* Un filo più scuro del #b4590a di prima: su --clean-bg quel tono si
+     fermava a 4,2:1, sotto il minimo di 4,5:1 per testo così piccolo. */
+  --clean-fg: #a34f06;
   --clean-bg: #fceedd;
   --clean-line: #f0cfa3;
   --broken-fg: #b23325;
@@ -40,6 +46,10 @@
      ancora più in primo piano (es. l'intestazione fissa di una scheda a
      tab), non per l'uso generico delle card. */
   --surface-elevated: #ffffff;
+
+  /* Anello del fuoco da tastiera: il blu e non il verde, perché deve
+     staccarsi anche attorno a un pulsante verde pieno. */
+  --focus: #2f5a8a;
 
   --mono: ui-monospace, "SF Mono", "Roboto Mono", Menlo, Consolas, monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial,
@@ -71,10 +81,87 @@ body {
    con la pagina. */
 html {
   overflow-x: hidden;
+  /* Saltando a un punto della pagina (Tab, link interni) il bersaglio non
+     deve finire nascosto sotto la barra agganciata in alto. */
+  scroll-padding-top: 92px;
+  -webkit-text-size-adjust: 100%;
 }
 
 a {
   color: inherit;
+}
+
+/* ---------- Fuoco da tastiera ----------
+   Un solo stile ovunque, visibile solo a chi naviga con la tastiera: con il
+   mouse o col dito non compare. Le regole specifiche dei campi (più sotto)
+   restano verdi e valgono anche al clic. */
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+::placeholder {
+  color: #68766a;
+  opacity: 1;
+}
+
+/* La finestra riceve il fuoco come insieme (vedi useModalA11y): è già
+   evidente che è lei in primo piano, l'anello attorno non serve. */
+[role="dialog"]:focus,
+[role="alertdialog"]:focus {
+  outline: none;
+}
+
+/* Primo Tab della pagina: salta la navigazione e va dritto al contenuto. */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 200;
+  padding: 12px 18px;
+  border-radius: 12px;
+  background: var(--surface-elevated);
+  color: var(--accent-ink);
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: 0 10px 28px rgba(23, 48, 27, 0.28);
+}
+
+.skip-link:not(:focus) {
+  transform: translateY(-200%);
+}
+
+.skip-target {
+  position: absolute;
+  outline: none;
+}
+
+.skip-target:focus {
+  outline: none;
+}
+
+/* Chi ha chiesto al sistema meno animazioni non vede scorrimenti,
+   ingrandimenti e dissolvenze: gli stati cambiano e basta. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Con una finestra aperta, su telefono e tablet lo scorrimento del dito
+   resta alla finestra e non trascina la pagina che sta dietro. Non su
+   desktop: lì sparirebbe la barra di scorrimento e la pagina farebbe uno
+   scatto di lato. */
+@media (pointer: coarse) {
+  html:has(.modal-overlay),
+  html:has(.confirm-backdrop) {
+    overflow: hidden;
+  }
 }
 
 /* ---------- Accesso ---------- */
@@ -268,34 +355,23 @@ a {
   accent-color: var(--accent);
 }
 
-/* Indicatore di versione (BuildInfo): "fixed" in fondo allo schermo va bene
-   su desktop, dove c'è sempre un margine di rispetto, ma su mobile finisce
-   presto o tardi per sovrapporsi a contenuto vero — una card corta, un
-   elenco vuoto — che nel flusso normale della pagina arriva già vicino al
-   bordo inferiore dello schermo alla prima apertura, senza bisogno di
-   scorrere. Il "padding-bottom" già usato per il banner PWA qui non basta:
-   quello aiuta solo una volta arrivati in fondo scorrendo, non quando il
-   contenuto corto tocca già il bordo del viewport iniziale. */
+/* Indicatore di versione (BuildInfo): nel flusso della pagina e non più
+   "fixed", perché in un angolo fisso finiva sopra a contenuto vero (es.
+   "Vedi tutto" nella home). Il margine negativo lo appoggia dentro lo
+   spazio vuoto che ogni pagina lascia in fondo, così non allunga le pagine
+   corte facendo comparire la barra di scorrimento. */
 .build-info {
-  position: fixed;
-  bottom: 4px;
-  right: 6px;
+  position: relative;
+  height: 22px;
+  margin-top: -22px;
+  padding: 0 10px;
+  text-align: right;
   font-size: 10px;
-  line-height: 1;
-  color: #8a938c;
-  opacity: 0.55;
+  line-height: 22px;
+  color: var(--ink-soft);
+  opacity: 0.75;
   pointer-events: none;
-  z-index: 9999;
   font-family: var(--mono, monospace);
-}
-
-@media (max-width: 720px) {
-  .build-info {
-    position: static;
-    display: block;
-    text-align: right;
-    padding: 6px 12px 10px;
-  }
 }
 
 /* Conferme in-app: sostituiscono le finestre grigie del browser, con una
@@ -313,6 +389,9 @@ a {
 
 .confirm-dialog {
   width: min(100%, 460px);
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 28px;
   text-align: center;
   background: var(--surface-elevated);
@@ -351,6 +430,8 @@ a {
   max-width: 360px;
   color: var(--ink-soft);
   line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .confirm-dialog-actions {
@@ -361,6 +442,7 @@ a {
 
 .confirm-dialog-actions .btn { min-width: 132px; }
 .confirm-dialog.danger .btn.primary { background: var(--broken-fg); border-color: var(--broken-fg); }
+.confirm-dialog.danger .btn.primary:hover { background: #8f2519; border-color: #8f2519; }
 
 .password-change-dialog {
   text-align: left;
@@ -508,6 +590,12 @@ header.page-header {
   gap: 16px;
   flex-wrap: wrap;
   margin-bottom: 24px;
+}
+
+/* Dentro un'intestazione il titolo sta attaccato al suo sottotitolo, come
+   in tutte le altre pagine: i 16px di .top-nav servono altrove. */
+.page-header .top-nav {
+  margin-bottom: 0;
 }
 
 .page-header-text {
@@ -1002,7 +1090,14 @@ h1 {
 }
 
 
+.desk-admin-link:focus-visible,
+.desk-brand:focus-visible {
+  outline-color: #fff;
+}
+
 .desk-admin-link {
+  display: inline-flex;
+  align-items: center;
   font-size: 12.5px;
   font-weight: 600;
   color: #fff;
@@ -1038,6 +1133,7 @@ h1 {
 
 .desk-search:focus-within {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.5);
 }
 
 .desk-search svg {
@@ -1130,7 +1226,7 @@ h1 {
    testo allineato a sinistra, serve un segnale in più che l'intera
    superficie porta comunque a un'altra pagina. */
 .desk-tile-arrow {
-  color: var(--line);
+  color: #a3b1a5;
   font-size: 18px;
   line-height: 1;
   transition: transform 0.18s ease, color 0.18s ease;
@@ -1224,7 +1320,7 @@ h1 {
   /* Palette riservata alla zona operativa: il verde rimane il colore
      dell'interfaccia generale, mentre qui ogni tipo di attenzione ha un
      segnale proprio e riconoscibile anche a colpo d'occhio. */
-  --watch-urgent-fg: #a96200;
+  --watch-urgent-fg: #985700;
   --watch-urgent-bg: #fff2dc;
   --watch-urgent-line: #f1c77e;
   --watch-broken-fg: #b8322a;
@@ -1784,7 +1880,7 @@ h1 {
 .banco-consegna input {
   width: 130px;
   padding: 12px 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: 12px;
   background: var(--surface);
   color: var(--ink);
@@ -1792,8 +1888,8 @@ h1 {
 }
 
 .banco-consegna input:focus {
-  outline: none;
-  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 @media (max-width: 560px) {
@@ -1877,9 +1973,8 @@ h1 {
 .front-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 24px;
+  gap: 12px 20px;
+  padding: 12px 24px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
   flex-wrap: wrap;
@@ -1895,6 +1990,7 @@ h1 {
   align-items: center;
   gap: 10px;
   text-decoration: none;
+  border-radius: 8px;
 }
 
 .front-bar-brand img {
@@ -1904,11 +2000,63 @@ h1 {
   object-fit: contain;
 }
 
+/* Le sezioni del banco. La sezione aperta è verde chiaro e non verde pieno:
+   il pieno in questo gestionale vuol dire "crea/conferma". */
+.front-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.front-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
+  color: var(--ink-soft);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.front-nav-icon {
+  display: inline-flex;
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+}
+
+.front-nav-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .front-nav-link:hover {
+    background: var(--surface-hover);
+    color: var(--ink);
+  }
+}
+
+/* Verde chiaro E riga sotto: chi distingue male i colori vede comunque in
+   quale sezione si trova. */
+.front-nav-link.active {
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  font-weight: 700;
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
 .front-bar-links {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px 18px;
+  gap: 10px 12px;
+  margin-left: auto;
 }
 
 /* Il tasto per tornare alla home: pieno e scuro, non verde.
@@ -1948,7 +2096,7 @@ h1 {
 /* Chiaro e non scuro come Home: sono due azioni diverse (torna
    indietro vs vai al menu principale) e solo una — Home — deve pesare
    come la destinazione "di sicurezza" sempre uguale. */
-.front-bar-back {
+.front-bar .front-bar-back {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1961,7 +2109,7 @@ h1 {
 }
 
 .front-bar-links a:not(.btn) {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink-soft);
   text-decoration: none;
@@ -1971,10 +2119,155 @@ h1 {
   color: var(--accent);
 }
 
+/* Portatili piccoli: solo le parole, così resta tutto su una riga. */
+@media (min-width: 961px) and (max-width: 1140px) {
+  .front-bar {
+    gap: 12px;
+    padding: 12px 16px;
+  }
+
+  .front-nav-icon {
+    display: none;
+  }
+}
+
+/* Tablet e finestre strette: le sezioni passano su una riga tutta loro,
+   così i comandi a destra non si spezzano a metà. */
+@media (max-width: 960px) {
+  .front-nav {
+    order: 3;
+    flex: 1 1 100%;
+  }
+
+  .front-nav-link {
+    flex: 1 1 0;
+    justify-content: center;
+  }
+}
+
+/* Telefono. Prima la barra andava a capo su tre righe e, restando
+   agganciata, copriva 190px di schermo su ogni pagina. Ora sono due righe
+   e solo la seconda resta: "top" negativo lascia scorrere via la prima
+   (logo, Amministrazione, Esci), alta esattamente --front-top.
+   I comandi stanno in contenitori "display: contents" per potersi disporre
+   sulle due righe con "order", senza duplicarli nella pagina. */
+@media (max-width: 720px) {
+  .front-bar {
+    --front-top: 54px;
+    top: calc(-1 * var(--front-top));
+    gap: 0;
+    padding: 0 6px;
+  }
+
+  .front-bar-links {
+    display: contents;
+  }
+
+  .front-bar-brand {
+    order: 1;
+    height: var(--front-top);
+    margin-right: auto;
+    padding: 0 10px;
+  }
+
+  .front-bar-brand img {
+    height: 32px;
+  }
+
+  .front-bar .front-bar-links a.front-bar-admin {
+    order: 2;
+    display: inline-flex;
+    align-items: center;
+    height: var(--front-top);
+    padding: 0 8px;
+  }
+
+  .front-bar .front-bar-logout {
+    order: 3;
+    min-height: 44px;
+    padding: 0 12px;
+  }
+
+  /* Interruzione di riga tra le due file. */
+  .front-bar::before {
+    content: "";
+    order: 4;
+    flex: 0 0 100%;
+    height: 1px;
+    background: var(--line);
+  }
+
+  .front-bar .front-bar-back,
+  .front-bar .front-bar-home,
+  .front-nav-link {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-width: 0;
+    height: 54px;
+    min-height: 54px;
+    padding: 0 2px;
+    border: 0;
+    border-radius: 0;
+    font-size: clamp(10px, 2.95vw, 11.5px);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .front-bar .front-bar-back {
+    order: 5;
+    flex: 0 0 44px;
+    background: transparent;
+  }
+
+  /* Solo la freccia: su cinque voci affiancate la parola non ci sta. Resta
+     nella pagina per i lettori di schermo. */
+  .front-bar-back .front-bar-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .front-bar .front-bar-back svg,
+  .front-bar .front-bar-home svg,
+  .front-nav-icon {
+    width: 21px;
+    height: 21px;
+  }
+
+  .front-bar .front-bar-home {
+    order: 6;
+    flex: 1 1 0;
+    background: transparent;
+    color: var(--ink);
+  }
+
+  .front-bar .front-bar-home:hover {
+    background: transparent;
+    color: var(--ink);
+  }
+
+  .front-nav {
+    order: 7;
+    flex: 4 1 0;
+    min-width: 0;
+    gap: 0;
+  }
+
+  .front-bar :focus-visible {
+    outline-offset: -3px;
+  }
+}
+
 .stepper {
   display: flex;
   align-items: center;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: 10px;
   overflow: hidden;
 }
@@ -2151,6 +2444,8 @@ h1 {
 }
 
 .chip {
+  display: inline-flex;
+  align-items: center;
   font-size: 13px;
   padding: 8px 15px;
   border-radius: 999px;
@@ -2159,7 +2454,7 @@ h1 {
   color: var(--accent-ink);
   cursor: pointer;
   font-weight: 600;
-  transition: all 0.12s ease;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
 .chip:hover {
@@ -2189,7 +2484,7 @@ h1 {
   width: 100%;
   padding: 12px 14px;
   border-radius: 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   font-size: 14px;
   font-family: var(--sans);
   color: var(--ink);
@@ -2216,6 +2511,7 @@ h1 {
 .field input:disabled,
 .field select:disabled,
 .field textarea:disabled {
+  border-color: var(--line);
   background: var(--bg);
   color: var(--ink-soft);
   cursor: not-allowed;
@@ -2231,7 +2527,7 @@ h1 {
   min-width: 180px;
   padding: 11px 14px;
   border-radius: 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   font-size: 14px;
   font-family: var(--sans);
   color: var(--ink);
@@ -2428,6 +2724,7 @@ h1 {
   flex-direction: column;
   align-items: center;
   gap: 4px;
+  text-align: center;
   cursor: pointer;
   font-family: var(--sans);
   box-shadow: 0 1px 2px rgba(23, 48, 27, 0.04);
@@ -2441,9 +2738,26 @@ h1 {
   }
 }
 
+/* Le tessere delle statistiche annuali sono solo numeri, non pulsanti: non
+   devono sollevarsi né mostrare la manina, o si prova a cliccarle. */
+div.stat-tile {
+  cursor: default;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  div.stat-tile:hover {
+    transform: none;
+    box-shadow: 0 1px 2px rgba(23, 48, 27, 0.04);
+  }
+}
+
+/* Il bordo in alto resta del colore dello stato anche da attiva: è quello
+   che collega la tessera alle pastiglie nell'elenco sotto. */
 .stat-tile.active {
   background: var(--accent-bg);
   border-color: var(--accent);
+  border-top-color: var(--stat-color);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .stat-count {
@@ -2463,16 +2777,30 @@ h1 {
   overflow-wrap: anywhere;
 }
 
+/* In maiuscoletto spaziato "Fascicolazioni" non ci sta in un terzo di
+   telefono e si spezzava a metà parola ("FASCICOLAZI/ONI"): in minuscolo
+   ci sta per intero, e a un corpo più leggibile. */
 @media (max-width: 700px) {
   .stats-row {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .stat-tile {
+    padding: 13px 4px;
+  }
+
+  .stat-label {
+    font-size: 12px;
+    letter-spacing: -0.01em;
+    line-height: 1.25;
+    text-transform: none;
   }
 }
 
 /* In amministrazione la sidebar si mangia 220px: la fila a sei riquadri
    va stretta molto prima che sul fronte banco, altrimenti su tablet resta
-   illeggibile. */
-@media (max-width: 980px) {
+   illeggibile. Sotto i 900px la sidebar non c'è più (vedi sotto). */
+@media (min-width: 901px) and (max-width: 1080px) {
   .admin-shell .stats-row {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -2549,7 +2877,7 @@ h1 {
   font-size: 13px;
   font-weight: 600;
   color: var(--ink);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: 8px;
   padding: 4px 8px;
   background: var(--surface);
@@ -2796,7 +3124,17 @@ h1 {
   flex-wrap: wrap;
 }
 
+/* inline-flex e non il display naturale: gli stessi comandi sono a volte
+   <button>, a volte <a> o <label>, e su un elemento in linea l'altezza
+   minima per il dito non ha effetto. Così hanno tutti la stessa misura. */
 .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  text-decoration: none;
+  line-height: 1.35;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   font-size: 13.5px;
   font-weight: 600;
   padding: 11px 18px;
@@ -2810,6 +3148,12 @@ h1 {
 
 .btn:hover {
   background: var(--accent-bg);
+}
+
+/* Risposta immediata al tocco: i salvataggi su Google Sheets impiegano un
+   momento, e senza un segno si tende a premere una seconda volta. */
+.btn:active:not(:disabled) {
+  translate: 0 1px;
 }
 
 .btn.primary {
@@ -2826,6 +3170,22 @@ h1 {
 @media (pointer: coarse) {
   .btn {
     min-height: 44px;
+  }
+
+  .chip,
+  .tab,
+  .fascicolo-tab,
+  .desk-admin-link,
+  .clear-width {
+    min-height: 44px;
+  }
+
+  .desk-watch-group {
+    min-height: 40px;
+  }
+
+  .attention-item {
+    min-height: 48px;
   }
 
   /* Comandi che non sono .btn ma si toccano lo stesso. Sullo schermo di un
@@ -2878,14 +3238,28 @@ h1 {
   background: var(--surface-hover);
 }
 
+.btn.danger:hover {
+  background: #f6d5d0;
+}
+
 .btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
 
 /* Admin */
+/* Ombra ai lati quando la tabella continua fuori dallo schermo: si vede che
+   c'è altro da scorrere, e sparisce una volta arrivati in fondo. Le prime
+   due sfumature scorrono con la tabella e coprono le ombre (le altre due,
+   ferme) quando non c'è più niente da quella parte. */
 .admin-table-wrap {
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  background:
+    linear-gradient(to right, var(--surface) 40%, rgba(255, 253, 249, 0)) left / 44px 100% no-repeat local,
+    linear-gradient(to left, var(--surface) 40%, rgba(255, 253, 249, 0)) right / 44px 100% no-repeat local,
+    linear-gradient(to right, rgba(23, 48, 27, 0.16), rgba(23, 48, 27, 0)) left / 14px 100% no-repeat scroll,
+    linear-gradient(to left, rgba(23, 48, 27, 0.16), rgba(23, 48, 27, 0)) right / 14px 100% no-repeat scroll;
   /* Su iOS Safari, senza questo lo scroll orizzontale della tabella può
      risultare "a scatti" invece che fluido al dito. */
   -webkit-overflow-scrolling: touch;
@@ -3110,6 +3484,18 @@ tr.clickable-row {
   letter-spacing: 0.04em;
 }
 
+/* "Carica foto" è una <label> usata come pulsante: dentro un campo prendeva
+   l'aspetto di un'etichetta (maiuscoletto grigio) e non sembrava cliccabile. */
+.field label.btn {
+  display: inline-flex;
+  margin-bottom: 0;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
 .field-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -3132,9 +3518,12 @@ tr.clickable-row {
   cursor: crosshair;
 }
 
+/* Impilati, i campi hanno già il proprio margine sotto: sommarci anche lo
+   spazio della griglia li allontanava il doppio degli altri. */
 @media (max-width: 560px) {
   .field-row {
     grid-template-columns: 1fr;
+    gap: 0;
   }
 }
 
@@ -3170,6 +3559,7 @@ tr.clickable-row {
      portandosi via titolo e pulsante di chiusura. */
   max-height: 92dvh;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .modal.wide {
@@ -3189,11 +3579,26 @@ tr.clickable-row {
   }
 }
 
+/* Titolo e × restano in vista mentre si scorre: nelle schede lunghe
+   (dispositivo, verbale) per chiudere bisognava prima risalire in cima. I
+   margini negativi la portano a filo dei bordi della finestra. */
 .modal-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 14px;
+  gap: 12px;
+  position: sticky;
+  /* Quanto il padding della finestra: "0" si fermerebbe 20px più in basso. */
+  top: -20px;
+  z-index: 20;
+  margin: -20px -20px 14px;
+  padding: 12px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.device-public-modal .modal-head {
+  background: #ffffff;
 }
 
 .modal-head h3 {
@@ -3220,6 +3625,14 @@ tr.clickable-row {
   justify-content: center;
   flex-shrink: 0;
   margin-right: -10px;
+  border-radius: 12px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .modal-close:hover {
+    background: var(--surface-hover);
+    color: var(--ink);
+  }
 }
 
 /* Vista rapida dal banco: qui il contrasto deve reggere anche sopra una
@@ -3386,23 +3799,41 @@ tr.clickable-row {
 }
 
 /* Toast */
-.toast {
+/* A piena larghezza con margini, non "left: 50%": centrato in quel modo un
+   messaggio poteva occupare al massimo metà schermo, e su telefono anche
+   una frase breve andava a capo tre volte. */
+.toast-region {
   position: fixed;
   bottom: calc(24px + env(safe-area-inset-bottom, 0px));
-  left: 50%;
-  transform: translateX(-50%);
+  left: 16px;
+  right: 16px;
+  z-index: 500;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.toast {
   background: var(--ink);
   color: #fff;
-  padding: 12px 20px;
-  border-radius: 12px;
-  font-size: 13px;
+  padding: 14px 22px;
+  border-radius: 14px;
+  font-size: 14px;
   font-weight: 600;
-  z-index: 500;
-  box-shadow: 0 10px 28px rgba(23, 48, 27, 0.28);
-  /* I messaggi possono essere lunghi (es. il riepilogo dell'import CSV):
-     senza un limite escono dai bordi dello schermo e vengono tagliati. */
-  max-width: calc(100vw - 32px);
+  line-height: 1.4;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 10px 28px rgba(23, 48, 27, 0.32);
+  /* I messaggi possono essere lunghi (es. il riepilogo dell'import CSV). */
+  max-width: 560px;
+  overflow-wrap: anywhere;
   text-align: center;
+  animation: toast-in 0.2s ease-out;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
 }
 
 /* Admin shell: sidebar + contenuto */
@@ -3413,11 +3844,17 @@ tr.clickable-row {
   background: var(--bg);
 }
 
+/* Altezza fissa con scorrimento proprio: "min-height" la lasciava crescere
+   oltre lo schermo e, essendo agganciata in alto, su portatili bassi o con
+   lo zoom "Impostazioni" ed "Esci" restavano sotto il bordo. */
 .admin-sidebar {
   width: 220px;
   flex-shrink: 0;
   background: var(--ink);
-  min-height: 100dvh;
+  height: 100dvh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
   padding: 24px 14px;
   position: sticky;
   top: 0;
@@ -3431,6 +3868,17 @@ tr.clickable-row {
   display: flex;
   flex-direction: column;
   flex: 1;
+}
+
+.admin-sidebar :focus-visible {
+  outline-color: #fff;
+  outline-offset: -3px;
+}
+
+/* La sezione aperta scritta nella barra: serve solo dove il menu è chiuso
+   (vedi la media query dei telefoni). */
+.admin-sidebar-section {
+  display: none;
 }
 
 .admin-sidebar-footer {
@@ -3458,6 +3906,11 @@ tr.clickable-row {
   align-items: center;
 }
 
+.admin-sidebar-top .admin-sidebar-brand {
+  flex: 1;
+  min-width: 0;
+}
+
 .admin-sidebar-toggle {
   display: none;
 }
@@ -3471,10 +3924,10 @@ tr.clickable-row {
 
 .admin-sidebar-brand .eyebrow {
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: 10.5px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.55);
+  color: rgba(255, 255, 255, 0.72);
   margin: 0;
 }
 
@@ -3496,7 +3949,7 @@ tr.clickable-row {
   text-align: left;
   background: none;
   border: none;
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.82);
   font-size: 14px;
   font-weight: 600;
   font-family: var(--sans);
@@ -3526,9 +3979,43 @@ tr.clickable-row {
   color: #fff;
 }
 
-.admin-sidebar-link.active {
-  background: var(--accent);
+/* Verde più chiaro del fondo E barretta a sinistra: il solo --accent sul
+   verde scuro della sidebar si distingueva appena. */
+.admin-sidebar-link.active,
+.admin-sidebar-link.muted.active {
+  background: #226e30;
   color: #fff;
+  font-weight: 700;
+  box-shadow: inset 4px 0 0 #a5dcb0;
+}
+
+/* "Esci" è un pulsante condiviso con altre pagine e non ha un'icona sua:
+   qui gliela si disegna, così il testo si allinea alle altre voci. */
+.admin-sidebar-logout::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4.5H6.5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1H14'/%3E%3Cpath d='M10.5 12h9M16 8.5l3.5 3.5-3.5 3.5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* Portatili bassi: voci più ravvicinate, per vederle tutte senza scorrere. */
+@media (min-width: 901px) and (max-height: 720px) {
+  .admin-sidebar {
+    padding-top: 16px;
+    padding-bottom: 10px;
+  }
+
+  .admin-sidebar-brand {
+    padding-bottom: 14px;
+  }
+
+  .admin-sidebar-link {
+    padding-top: 8px;
+    padding-bottom: 8px;
+    margin-bottom: 2px;
+  }
 }
 
 .admin-sidebar-divider {
@@ -3538,7 +4025,7 @@ tr.clickable-row {
 }
 
 .admin-sidebar-link.muted {
-  color: rgba(255, 255, 255, 0.55);
+  color: rgba(255, 255, 255, 0.72);
   font-weight: 500;
 }
 
@@ -3552,15 +4039,17 @@ tr.clickable-row {
 }
 
 /* Su schermo largo il contenuto non deve stare attaccato al bordo scuro
-   della sidebar. Sotto i 720px la sidebar diventa una barra in alto e la
+   della sidebar. Sotto i 900px la sidebar diventa una barra in alto e la
    spaziatura normale della pagina va già bene. */
-@media (min-width: 721px) {
+@media (min-width: 901px) {
   .admin-main .wrap {
     padding: 32px 32px 60px;
   }
 }
 
-@media (max-width: 720px) {
+/* 900px e non 720: su un tablet in verticale la colonna da 220px lasciava
+   al contenuto poco più di metà schermo. */
+@media (max-width: 900px) {
   .admin-shell {
     flex-direction: column;
     /* Diventando colonna, "flex-start" farebbe dimensionare il contenuto
@@ -3574,39 +4063,69 @@ tr.clickable-row {
     width: 100%;
   }
 
+  /* Agganciata in alto: il menu resta raggiungibile anche in fondo a un
+     elenco lungo. Sopra i contenuti (tabelle con colonne fisse) ma sotto
+     finestre e conferme. */
   .admin-sidebar {
     width: 100%;
-    min-height: auto;
-    position: static;
-    padding: 14px 16px;
-  }
-
-  .admin-sidebar-brand {
-    border-bottom: none;
-    padding: 0;
-    margin: 0;
-    margin-right: auto;
+    height: auto;
+    overflow: visible;
+    padding: 0 16px;
+    z-index: 35;
   }
 
   .admin-sidebar-top {
-    justify-content: space-between;
+    min-height: 56px;
+    gap: 12px;
+  }
+
+  .admin-sidebar-top .admin-sidebar-brand {
+    flex: 0 0 auto;
+    border-bottom: none;
+    padding: 0;
+    margin: 0;
+  }
+
+  .admin-sidebar-brand img {
+    height: 27px;
+  }
+
+  /* Al suo posto c'è il nome della sezione, che dice di più. */
+  .admin-sidebar-brand .eyebrow {
+    display: none;
+  }
+
+  .admin-sidebar-section {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    padding-left: 12px;
+    border-left: 1px solid rgba(255, 255, 255, 0.25);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 650;
+    line-height: 1.25;
   }
 
   /* Su schermi stretti "Magazzino" e "Impostazioni" affiancati/impilati
      accanto al logo erano poco leggibili e poco intuitivi: qui restano
-     chiusi in un menu a comparsa, apribile dal pulsante hamburger. */
+     chiusi in un menu a comparsa, apribile dal pulsante hamburger. La
+     parola accanto alle tre righe: non tutti riconoscono il simbolo. */
   .admin-sidebar-toggle {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 38px;
-    height: 38px;
+    gap: 7px;
+    height: 44px;
+    padding: 0 13px;
     flex-shrink: 0;
     border: none;
-    border-radius: 9px;
-    background: rgba(255, 255, 255, 0.1);
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.14);
     color: #fff;
-    font-size: 18px;
+    font-family: var(--sans);
+    font-size: 14px;
+    font-weight: 650;
     line-height: 1;
     cursor: pointer;
   }
@@ -3620,16 +4139,42 @@ tr.clickable-row {
     display: none;
   }
 
+  /* Si apre SOPRA la pagina invece di spingerla in basso: aprendolo a metà
+     di un elenco non si perde il punto in cui si era. */
   .admin-sidebar-menu.open {
     display: flex;
-    margin-top: 14px;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 1;
+    max-height: calc(100dvh - 56px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 10px 12px calc(14px + env(safe-area-inset-bottom, 0px));
+    background: var(--ink);
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 0 0 18px 18px;
+    box-shadow: 0 24px 40px rgba(10, 28, 14, 0.35);
+  }
+
+  .admin-sidebar-link {
+    min-height: 48px;
+    margin-bottom: 2px;
+    font-size: 15.5px;
+  }
+
+  .admin-sidebar-backdrop {
+    position: fixed;
+    inset: 56px 0 0;
+    background: rgba(12, 31, 17, 0.45);
   }
 
   /* Su telefono la sidebar è una barra in alto, non una colonna alta quanto
      lo schermo: qui Impostazioni è semplicemente l'ultima voce del menu,
      senza spinta in fondo né riga di separazione doppia. */
   .admin-sidebar-footer {
-    margin-top: 4px;
+    margin-top: 0;
     padding-top: 0;
     border-top: none;
   }
@@ -3708,10 +4253,28 @@ tr.clickable-row {
 
   /* Il banner è fisso sopra il contenuto: senza spazio in fondo copriva
      l'ultima parte della pagina — compreso "Salva impostazioni" e l'ultimo
-     riquadro della home. */
-  .wrap,
-  .desk {
+     riquadro della home. Solo quando il banner c'è davvero: dopo averlo
+     chiuso restavano 140px vuoti in fondo a ogni pagina. */
+  body:has(.install-banner) .wrap,
+  body:has(.install-banner) .desk {
     padding-bottom: 140px;
+  }
+
+  /* Finché l'avviso c'è, le notifiche compaiono sopra e non davanti. */
+  body:has(.install-banner) .toast-region {
+    bottom: calc(110px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Stampando una pagina dal browser servono i dati, non i comandi. */
+@media print {
+  .front-bar,
+  .admin-sidebar,
+  .skip-link,
+  .toast-region,
+  .install-banner,
+  .build-info {
+    display: none !important;
   }
 }
 
@@ -3743,7 +4306,11 @@ tr.clickable-row {
   line-height: 1;
   color: var(--ink-soft);
   cursor: pointer;
-  padding: 4px;
+  /* 44px pieni per il dito; i margini negativi riassorbono lo spazio. */
+  width: 44px;
+  height: 44px;
+  margin: -8px -10px 0 0;
+  padding: 0;
 }
 
 /* Promemoria della nota interna nel pannello documento: visibile
@@ -4356,9 +4923,9 @@ tr.clickable-row {
   padding: 6px;
   list-style: none;
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: 14px;
-  box-shadow: 0 16px 34px -18px rgba(23, 48, 27, 0.4);
+  box-shadow: 0 16px 34px -14px rgba(23, 48, 27, 0.45);
 }
 
 .autocomplete-option {

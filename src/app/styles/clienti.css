@@ -1,0 +1,753 @@
+/* Clienti: elenco, scheda, creazione e import. Colori e misure vengono dalle
+   variabili e dalle classi di globals.css (btn, panel, pill, field…). */
+
+.cli-tenue {
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.cli-testo,
+.cli-vuoto {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.cli-ok {
+  margin: 0;
+  color: var(--ok-fg);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.cli-nota {
+  margin: 0 4px 10px;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+}
+
+.cli-centro {
+  justify-content: center;
+  margin-top: 16px;
+}
+
+.cli-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* ---------- Elenco ---------- */
+.cli-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cli-creato {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+
+.panel.cli-cerca {
+  padding: 16px;
+}
+
+.cli-cerca-campo {
+  position: relative;
+}
+
+.cli-cerca-campo .searchbox {
+  padding-left: 46px;
+  padding-right: 48px;
+  font-size: 16px;
+}
+
+.cli-cerca-icona {
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  transform: translateY(-50%);
+  color: var(--ink-soft);
+  pointer-events: none;
+}
+
+.cli-cerca-icona svg,
+.cli-cerca-svuota svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.cli-cerca-svuota {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.cli-filtri {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 12px;
+}
+
+.cli-chip-n {
+  margin-left: 3px;
+  font-weight: 400;
+}
+
+.cli-lista {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+/* Colonne fisse: il telefono cade sempre nello stesso punto e si scorre con
+   lo sguardo dall'alto in basso. */
+.cli-riga {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px 170px 130px 10px;
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 62px;
+  padding: 10px 18px;
+}
+
+.cli-riga + .cli-riga {
+  border-top: 1px solid var(--line);
+}
+
+.cli-riga-nome,
+.cli-riga-tel,
+.cli-riga-punti {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13.5px;
+}
+
+.cli-riga-link {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+/* Tutta la riga apre la scheda; il telefono resta un comando a sé, sopra. */
+.cli-riga-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.cli-riga-link:focus-visible {
+  outline: none;
+}
+
+.cli-riga-link:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: 16px;
+}
+
+.cli-riga-tel a {
+  position: relative;
+  z-index: 1;
+  width: fit-content;
+  text-decoration: none;
+}
+
+.cli-riga-tel a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.cli-riga-stato {
+  display: flex;
+}
+
+.cli-riga-stato .pill,
+.cli-voce .pill {
+  margin-left: 0;
+}
+
+.cli-riga-freccia {
+  color: var(--ink-soft);
+  font-size: 22px;
+  line-height: 1;
+}
+
+.cli-altri {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cli-riga:hover,
+  a.cli-voce:hover,
+  .cli-situazione button:hover {
+    background: var(--surface-hover);
+  }
+}
+
+@media (max-width: 760px) {
+  .cli-riga {
+    grid-template-columns: minmax(0, 1fr) auto 10px;
+    padding: 12px 14px;
+  }
+
+  .cli-riga-nome {
+    grid-column: 1;
+  }
+
+  .cli-riga-stato {
+    grid-column: 2;
+    grid-row: 1;
+    justify-content: flex-end;
+  }
+
+  .cli-riga-freccia {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+
+  .cli-riga-tel {
+    grid-column: 1;
+    flex-flow: row wrap;
+    gap: 0 14px;
+  }
+
+  /* Bersaglio da dito senza allungare la riga. */
+  .cli-riga-tel a {
+    padding: 11px 0;
+    margin: -7px 0;
+  }
+
+  .cli-riga-punti {
+    grid-column: 2;
+    grid-row: 2;
+    text-align: right;
+  }
+
+  .cli-filtri .chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin: 0 -16px;
+    padding: 0 16px;
+    max-width: calc(100% + 32px);
+    scrollbar-width: none;
+  }
+
+  .cli-filtri .chip {
+    flex: none;
+    min-height: 40px;
+  }
+}
+
+/* ---------- Moduli ---------- */
+.cli-larga {
+  grid-column: 1 / -1;
+}
+
+.cli-coppia {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.form-grid > .field,
+.cli-coppia > .field {
+  margin-bottom: 0;
+}
+
+.form-grid + .form-grid {
+  margin-top: 14px;
+}
+
+.form-grid + .field {
+  margin-top: 14px;
+}
+
+.cli-avviso {
+  display: block;
+  margin-top: 5px;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.cli-altri-dati {
+  margin-top: 14px;
+}
+
+.cli-altri-dati summary,
+.cli-saltati summary {
+  width: fit-content;
+  padding: 10px 0;
+  color: var(--accent);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cli-form-nota {
+  margin: 14px 0 12px;
+  font-size: 13px;
+}
+
+.cli-simili,
+.cli-doppione {
+  margin-top: 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--clean-line);
+  border-radius: 14px;
+  background: var(--clean-bg);
+  font-size: 13.5px;
+}
+
+.cli-simili ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cli-simili li {
+  padding: 4px 0;
+}
+
+.cli-simili a,
+.cli-doppione a {
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+
+.cli-doppione {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 16px;
+}
+
+.cli-doppione p {
+  margin: 0;
+}
+
+.cli-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.cli-check input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.panel form .banner.error,
+form.panel .banner.error {
+  margin: 14px 0 0;
+}
+
+.cli-errore {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cli-salva {
+  margin-top: 16px;
+}
+
+/* ---------- Import CSV ---------- */
+.cli-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.panel .cli-panel-head h2 {
+  margin: 0;
+}
+
+.cli-file {
+  align-items: center;
+  margin: 14px 0;
+}
+
+.cli-riepilogo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 32px;
+  margin: 0 0 14px;
+}
+
+.cli-riepilogo div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.cli-riepilogo dt {
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.cli-riepilogo dd {
+  margin: 0;
+  font-family: var(--heading);
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.cli-scelta {
+  margin: 0 0 6px;
+  padding: 0;
+  border: 0;
+}
+
+.cli-scelta legend {
+  padding: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.cli-saltati ul {
+  max-height: 180px;
+  margin: 8px 0;
+  padding-left: 18px;
+  overflow-y: auto;
+  font-size: 13px;
+}
+
+/* ---------- Scheda ---------- */
+/* La barra in alto resta agganciata: senza margine coprirebbe il titolo del
+   modulo e i campi raggiunti con Tab. */
+.cli-anagrafica,
+.cli-anagrafica input {
+  scroll-margin-top: 110px;
+}
+
+.cli-indietro {
+  display: inline-block;
+  padding: 6px 0;
+  margin-bottom: 8px;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.cli-indietro:hover {
+  color: var(--accent);
+}
+
+.cli-testata {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+}
+
+.cli-testata-nome {
+  min-width: 0;
+}
+
+.cli-testata h1 {
+  overflow-wrap: anywhere;
+}
+
+.cli-contatti {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  margin: 8px 0 0;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.cli-contatti a {
+  color: var(--accent);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.cli-azioni {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cli-azioni .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.cli-situazione {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0 -12px;
+  padding: 0;
+  list-style: none;
+}
+
+.cli-situazione button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  height: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cli-situazione b {
+  display: block;
+  font-family: var(--heading);
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.cli-voci {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cli-situazione + .cli-voci {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.cli-voci li + li {
+  border-top: 1px solid var(--line);
+}
+
+.cli-voce {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 140px;
+  align-items: center;
+  gap: 4px 18px;
+  min-height: 52px;
+  padding: 10px 12px;
+  margin: 0 -12px;
+  color: inherit;
+  font-size: 13.5px;
+  text-decoration: none;
+}
+
+.cli-voce .pill {
+  justify-self: end;
+}
+
+.cli-voce-testo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.cli-voce-testo strong {
+  font-size: 14px;
+}
+
+.cli-voce-dettaglio {
+  min-width: 0;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.cli-voce-data {
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.cli-dati {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+  margin: 0;
+}
+
+.cli-dati dt {
+  color: var(--ink-soft);
+  font-size: 12.5px;
+}
+
+.cli-dati dd {
+  margin: 2px 0 0;
+  font-size: 14.5px;
+  overflow-wrap: anywhere;
+}
+
+.cli-elimina-testo {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.delete-confirm label[for="cli-elimina"] {
+  font-size: 13.5px;
+}
+
+.cli-fidelity {
+  display: grid;
+  gap: 4px;
+}
+
+.cli-saldo {
+  margin: 0;
+  font-size: 14.5px;
+}
+
+.cli-saldo b {
+  font-family: var(--heading);
+  font-size: 30px;
+}
+
+.cli-rettifica {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.cli-rettifica h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cli-rettifica .input-inline {
+  flex: 0 1 180px;
+}
+
+@media (max-width: 760px) {
+  .cli-azioni {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+
+  .cli-azioni .btn {
+    padding: 11px 8px;
+    text-align: center;
+  }
+
+  .cli-azioni .btn:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .cli-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin: 0 -16px 16px;
+    padding: 2px 16px;
+    scrollbar-width: none;
+  }
+
+  .cli-tabs .tab {
+    flex: none;
+    min-height: 44px;
+  }
+
+  .cli-situazione {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .cli-voce {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .cli-voce-testo {
+    grid-column: 1 / -1;
+  }
+
+  .cli-voce-data {
+    text-align: left;
+  }
+
+  .cli-contatti a {
+    padding: 8px 0;
+  }
+
+  .cli-anagrafica,
+  .cli-anagrafica input {
+    scroll-margin-top: 215px;
+  }
+
+  .cli-rettifica .input-inline {
+    flex: 1 1 100%;
+  }
+
+  .cli-rettifica .btn {
+    flex: 1;
+  }
+}
+
+@media (max-width: 620px) {
+  .cli-dati {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+}

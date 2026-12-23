@@ -1,4 +1,5 @@
 import "server-only";
+import { DatiNonValidi } from "./impostazioni-validazione";
 import { parseNumero } from "./importo";
 import { readSheet, writeSheet } from "./sheets";
 import { type Tariffa } from "./tariffe-types";
@@ -89,8 +90,8 @@ function sameKey(a: { categoria: string; sottocategoria: string | null }, b: { c
 
 /** Aggiunge una tariffa, o sostituisce quella esistente con la stessa coppia categoria/sottocategoria. */
 export async function upsertTariffa(t: Tariffa): Promise<Tariffa[]> {
-  if (!t.categoria.trim()) throw new Error("La categoria è obbligatoria");
-  if (!(t.importo > 0)) throw new Error("L'importo deve essere maggiore di zero");
+  if (!t.categoria.trim()) throw new DatiNonValidi("La categoria è obbligatoria");
+  if (!(t.importo > 0)) throw new DatiNonValidi("L'importo deve essere maggiore di zero");
   const tariffe = await listTariffe();
   const idx = tariffe.findIndex((x) => sameKey(x, t));
   if (idx >= 0) tariffe[idx] = t;
@@ -109,11 +110,18 @@ export async function renameTariffaSottocategoria(
   nuovoNome: string
 ): Promise<Tariffa[]> {
   const tariffe = await listTariffe();
-  const idx = tariffe.findIndex((t) => sameKey(t, { categoria, sottocategoria: vecchioNome }));
-  if (idx < 0) return tariffe;
-  tariffe[idx] = { ...tariffe[idx], sottocategoria: nuovoNome.trim() };
-  await saveAllTariffe(tariffe);
-  return tariffe;
+  const vecchia = { categoria, sottocategoria: vecchioNome };
+  const nuova = { categoria, sottocategoria: nuovoNome.trim() };
+  const attuale = tariffe.find((t) => sameKey(t, vecchia));
+  if (!attuale) return tariffe;
+  // Se il nuovo nome aveva già una tariffa (rimasta senza sottocategoria in
+  // elenco), vale quella della voce rinominata: due righe con la stessa
+  // chiave farebbero applicare la prima che capita.
+  const next = tariffe
+    .filter((t) => t === attuale || !sameKey(t, nuova))
+    .map((t) => (t === attuale ? { ...t, sottocategoria: nuova.sottocategoria } : t));
+  await saveAllTariffe(next);
+  return next;
 }
 
 export async function removeTariffa(categoria: string, sottocategoria: string | null): Promise<Tariffa[]> {
@@ -121,4 +129,28 @@ export async function removeTariffa(categoria: string, sottocategoria: string | 
   const next = tariffe.filter((x) => !sameKey(x, { categoria, sottocategoria }));
   await saveAllTariffe(next);
   return next;
+}
+
+const stessaCategoria = (t: Tariffa, categoria: string) =>
+  t.categoria.trim().toLowerCase() === categoria.trim().toLowerCase();
+
+/** Elimina in una sola scrittura tutte le tariffe di una categoria, anche
+ * quelle di sottocategorie che non sono (più) in elenco. */
+export async function removeTariffeDiCategoria(categoria: string): Promise<void> {
+  const tariffe = await listTariffe();
+  const next = tariffe.filter((t) => !stessaCategoria(t, categoria));
+  if (next.length !== tariffe.length) await saveAllTariffe(next);
+}
+
+/** Segue il nuovo nome della categoria (vedi PATCH in api/categorie). */
+export async function renameCategoriaInTariffe(categoria: string, nuovoNome: string): Promise<void> {
+  const tariffe = await listTariffe();
+  if (!tariffe.some((t) => stessaCategoria(t, categoria))) return;
+  const rinominate = tariffe.map((t) => (stessaCategoria(t, categoria) ? { ...t, categoria: nuovoNome } : t));
+  // Il tariffario iniziale contiene anche categorie non ancora in elenco
+  // (es. "Rollatori"): se il nuovo nome coincide, valgono le tariffe della
+  // categoria rinominata e il doppione si toglie.
+  await saveAllTariffe(
+    rinominate.filter((t, i) => stessaCategoria(tariffe[i], categoria) || !rinominate.some((x, j) => j !== i && sameKey(x, t)))
+  );
 }

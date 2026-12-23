@@ -1,615 +1,502 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { COMMESSA_STATUS_LABEL, type CommessaRecord } from "@/lib/commesse-types";
-import { matchesQuery } from "@/lib/search-match";
+import type { CommessaRecord } from "@/lib/commesse-types";
 import { networkErrorMessage } from "@/lib/fetch-json";
-import { todayIso } from "@/lib/dates";
 import {
-  commessaSteps,
+  cercaCommesse,
   createCommessaRequest,
   deleteCommessaRequest,
-  fmtDate,
   fmtEuro,
+  importoPerCampo,
   parseImporto,
   patchCommessaRequest,
+  tipoCommessa,
 } from "@/lib/commesse-form";
 import { Toast } from "./Toast";
 import { useConfirm } from "./ConfirmDialog";
-import { AutocompleteInput } from "./AutocompleteInput";
+import { CommessaForm, type ClienteSuggerito } from "./CommessaForm";
+import {
+  AvvisoCreata,
+  LinkStampa,
+  StatoCommessa,
+  Telefono,
+  quandoCommessa,
+  type AppenaCreata,
+} from "./CommessePezzi";
+import { useCommesse } from "./useCommesse";
+import "@/app/styles/commesse.css";
 
 interface CommesseBancoProps {
   initialCommesse: CommessaRecord[];
   /** Numero di scheda arrivato nell'indirizzo (es. da "Da tenere d'occhio"
    * nella home): precompila la ricerca. */
   initialQuery?: string;
+  /** Arrivando da "Nuova commessa" nella scheda di un cliente: il modulo si
+   * apre subito con il suo nome. */
+  initialCliente?: string;
   /** Anagrafica clienti, solo nome e telefono: suggerisce i nomi già noti nel
    * campo Cliente e precompila il telefono se corrisponde esattamente. */
-  clienti: { nome: string; telefono: string | null }[];
+  clienti: ClienteSuggerito[];
   /** Elenco gestito da Impostazioni → Utenti: evita di scrivere a mano il
    * nome di chi ha preso l'ordine ogni volta. */
   operatori: string[];
 }
 
-const STATUS_PILL: Record<CommessaRecord["stato"], string> = {
-  in_lavorazione: "noleggiato",
-  pronta: "disponibile",
-  ritirata: "archiviato",
-};
+type Vista = "aperte" | "in_lavorazione" | "pronta" | "ritirata";
 
-function emptyForm() {
-  return {
-    cliente: "",
-    telefono: "",
-    // Di default "Vendita": è il caso più frequente al banco, e resta un
-    // clic per passare a "Riparazione" quando serve.
-    vendita: true,
-    riparazione: false,
-    operatore: "",
-    fornitore: "",
-    dataOrdine: todayIso(),
-    saldo: "",
-    richiesteParticolari: "",
-  };
-}
+const VISTE: { key: Vista; label: string; vuota: string }[] = [
+  { key: "aperte", label: "Aperte", vuota: "Nessuna commessa aperta: tutto consegnato." },
+  { key: "in_lavorazione", label: "Da avvisare", vuota: "Nessun cliente da avvisare." },
+  { key: "pronta", label: "Da ritirare", vuota: "Nessuna commessa in attesa di ritiro." },
+  { key: "ritirata", label: "Archivio", vuota: "Nessuna commessa ritirata: l'archivio è vuoto." },
+];
+
+const inVista = (c: CommessaRecord, vista: Vista) =>
+  vista === "aperte" ? c.stato !== "ritirata" : c.stato === vista;
+
+const PER_VOLTA = 30;
 
 /**
  * Le commesse come servono al banco: l'elenco di quelle aperte, il pulsante
  * per aprirne una nuova e i due passaggi che scandiscono la vita di una
- * scheda — la merce arriva, il cliente la ritira.
+ * scheda — il cliente viene avvisato, il cliente ritira.
  *
  * È volutamente una vista diversa da quella dell'amministrazione, non la
  * stessa con qualche pezzo nascosto: al banco si lavora in piedi con un
- * cliente davanti, e la tabella completa — tutti i campi, le note di
- * chiusura, l'esito del controllo finale, l'eliminazione — è roba da
- * scrivania, che qui non serve e rallenta. Chi ha bisogno di correggere
- * tutto trova ogni campo in Amministrazione → Commesse, sugli stessi dati.
+ * cliente davanti, e la vista completa — tutti i campi, le note di
+ * chiusura, l'esito del controllo finale, i filtri — è roba da scrivania,
+ * che qui non serve e rallenta. Chi ha bisogno di correggere tutto trova
+ * ogni campo in Amministrazione → Commesse, sugli stessi dati.
  */
-export function CommesseBanco({ initialCommesse, initialQuery, clienti, operatori }: CommesseBancoProps) {
+export function CommesseBanco({ initialCommesse, initialQuery, initialCliente, clienti, operatori }: CommesseBancoProps) {
   const confirmAction = useConfirm();
-  const [commesse, setCommesse] = useState(initialCommesse);
+  const { commesse, aggiorna, salvataggioIniziato, toast, showToast } = useCommesse(initialCommesse);
   const [query, setQuery] = useState(initialQuery ?? "");
-  const [vista, setVista] = useState<"aperte" | "archivio">("aperte");
-  const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState(emptyForm);
-  const [saving, setSaving] = useState(false);
-  /** Numero della scheda in fase di consegna: mostra il campo del saldo. */
-  const [consegna, setConsegna] = useState<string | null>(null);
-  const [saldoConsegna, setSaldoConsegna] = useState("");
-  /** Numero della scheda in modifica: mostra il form con i dati inseriti
-   * alla creazione, per poterli correggere senza passare da Amministrazione. */
-  const [editing, setEditing] = useState<string | null>(null);
-  const [editForm, setEditForm] = useState(emptyForm);
+  const [vista, setVista] = useState<Vista>(() => {
+    // Un link diretto a una scheda già ritirata parte dall'archivio, invece
+    // di mostrare un elenco vuoto per una scheda che esiste.
+    const trovate = initialQuery?.trim() ? cercaCommesse(initialCommesse, initialQuery) : [];
+    return trovate.length > 0 && trovate.every((c) => c.stato === "ritirata") ? "ritirata" : "aperte";
+  });
+  const [quante, setQuante] = useState(PER_VOLTA);
+  const [creating, setCreating] = useState(Boolean(initialCliente?.trim()));
+  const [clienteNuova, setClienteNuova] = useState(initialCliente);
+  const [creata, setCreata] = useState<AppenaCreata | null>(null);
+  /** Il pannello aperto sotto una scheda: una alla volta. */
+  const [pannello, setPannello] = useState<{ numero: string; tipo: "consegna" | "modifica" } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const modificato = useRef(false);
 
-  function showToast(message: string) {
-    setToast(message);
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2600);
-  }
+  const cercate = useMemo(() => cercaCommesse(commesse, query), [commesse, query]);
+  const elenco = cercate.filter((c) => inVista(c, vista));
+  const altrove = cercate.length - elenco.length;
 
-  // La ricerca si applica prima della divisione fra aperte e archivio, così
-  // i contatori dicono dove sono finiti i risultati invece di lasciare un
-  // elenco vuoto a chi cerca una scheda già chiusa.
-  const cercate = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return commesse;
-    // Il fornitore si cerca solo da Amministrazione → Commesse: qui al banco
-    // resta la ricerca di sempre (numero, cliente, telefono/cellulare).
-    return commesse.filter((c) =>
-      matchesQuery([c.numero, c.cliente, c.telefono, c.cellulare].filter(Boolean).join(" ").toLowerCase(), q)
-    );
-  }, [commesse, query]);
-
-  const aperte = useMemo(() => cercate.filter((c) => c.stato !== "ritirata"), [cercate]);
-  const archivio = useMemo(() => cercate.filter((c) => c.stato === "ritirata"), [cercate]);
-  const elenco = vista === "archivio" ? archivio : aperte;
-
-  async function patch(numero: string, campi: Record<string, unknown>, message: string) {
-    setBusy(numero);
-    try {
-      const body = await patchCommessaRequest(numero, campi);
-      setCommesse(body.commesse);
-      showToast(message);
-    } catch (err) {
-      showToast(networkErrorMessage(err));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    if (!form.cliente.trim() || !form.telefono.trim()) {
-      showToast("Nome cliente e telefono sono obbligatori");
-      return;
-    }
-    const saldo = parseImporto(form.saldo);
-    if (saldo === "errore") {
-      showToast("Importo non valido nel prezzo da saldare: correggilo prima di continuare");
-      return;
-    }
-    setSaving(true);
-    try {
-      const body = await createCommessaRequest({
-        cliente: form.cliente.trim(),
-        indirizzo: null,
-        telefono: form.telefono.trim(),
-        cellulare: null,
-        vendita: form.vendita,
-        riparazione: form.riparazione,
-        operatore: form.operatore || null,
-        fornitore: form.fornitore.trim() || null,
-        numeroOrdineCliente: null,
-        richiesteParticolari: form.richiesteParticolari.trim() || null,
-        dataOrdine: form.dataOrdine || todayIso(),
-        consegnaPrevista: null,
-        acconto: null,
-        saldo,
-        richiestaMedica: false,
-        documentazione: false,
-        documentazioneDiagnostica: false,
-        altro: false,
-        controlloFinale: null,
-        noteChiusura: null,
-        prontaIl: null,
-        ritirataIl: null,
-      });
-      setCommesse(body.commesse);
-      setForm(emptyForm());
-      setCreating(false);
-      setVista("aperte");
-      showToast(`Commessa n. ${body.commessa.numero} creata`);
-    } catch (err) {
-      showToast(networkErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function startEdit(c: CommessaRecord) {
-    setConsegna(null);
-    setEditing(c.numero);
-    setEditForm({
-      cliente: c.cliente,
-      telefono: c.telefono ?? "",
-      vendita: c.vendita,
-      riparazione: c.riparazione,
-      operatore: c.operatore ?? "",
-      fornitore: c.fornitore ?? "",
-      dataOrdine: c.dataOrdine ?? "",
-      saldo: c.saldo != null ? String(c.saldo).replace(".", ",") : "",
-      richiesteParticolari: c.richiesteParticolari ?? "",
+  /** Prima di chiudere un modulo con qualcosa di scritto si chiede: un
+   * tocco sbagliato non deve buttare via l'ordine appena preso. */
+  async function siPuoChiudere(): Promise<boolean> {
+    if (!modificato.current) return true;
+    const ok = await confirmAction({
+      title: "Lasciare senza salvare?",
+      description: "Quello che hai scritto in questa scheda andrà perso.",
+      confirmLabel: "Non salvare",
+      tone: "danger",
     });
+    if (ok) modificato.current = false;
+    return ok;
   }
 
-  async function saveEdit(c: CommessaRecord) {
-    if (!editForm.cliente.trim()) {
-      showToast("Il cliente è obbligatorio");
-      return;
-    }
-    const saldo = parseImporto(editForm.saldo);
-    if (saldo === "errore") {
-      showToast("Importo non valido nel prezzo da saldare: correggilo prima di continuare");
-      return;
-    }
-    await patch(
-      c.numero,
-      {
-        cliente: editForm.cliente.trim(),
-        telefono: editForm.telefono.trim() || null,
-        vendita: editForm.vendita,
-        riparazione: editForm.riparazione,
-        operatore: editForm.operatore || null,
-        fornitore: editForm.fornitore.trim() || null,
-        dataOrdine: editForm.dataOrdine || null,
-        saldo,
-        richiesteParticolari: editForm.richiesteParticolari.trim() || null,
-      },
-      `Scheda n. ${c.numero} aggiornata`
-    );
-    setEditing(null);
+  async function apriNuova() {
+    if (!(await siPuoChiudere())) return;
+    setPannello(null);
+    setCreata(null);
+    setClienteNuova(undefined);
+    setCreating((v) => !v);
   }
 
-  async function handleDelete(c: CommessaRecord) {
-    if (!(await confirmAction({ title: `Eliminare la scheda n. ${c.numero}?`, description: `La commessa di ${c.cliente} non potrà essere recuperata.`, confirmLabel: "Elimina commessa", tone: "danger" }))) return;
-    setBusy(c.numero);
+  async function apriPannello(prossimo: typeof pannello) {
+    if (!(await siPuoChiudere())) return;
+    if (prossimo) setCreating(false);
+    setPannello(prossimo);
+  }
+
+  function cambiaVista(v: Vista) {
+    setVista(v);
+    setQuante(PER_VOLTA);
+  }
+
+  async function salva(numero: string, campi: Record<string, unknown>, message: string) {
+    setBusy(numero);
+    salvataggioIniziato();
     try {
-      const body = await deleteCommessaRequest(c.numero);
-      setCommesse(body.commesse);
-      if (editing === c.numero) setEditing(null);
-      showToast(`Scheda n. ${c.numero} eliminata`);
-    } catch (err) {
-      showToast(networkErrorMessage(err));
+      aggiorna((await patchCommessaRequest(numero, campi)).commesse);
+      showToast(message);
     } finally {
       setBusy(null);
     }
   }
 
-  function avviaConsegna(c: CommessaRecord) {
-    setEditing(null);
-    setConsegna(c.numero);
-    setSaldoConsegna(c.saldo != null ? String(c.saldo).replace(".", ",") : "");
+  async function avvisato(c: CommessaRecord) {
+    if (busy) return;
+    try {
+      await salva(c.numero, { stato: "pronta" }, `Commessa n. ${c.numero}: cliente avvisato`);
+    } catch (err) {
+      showToast(networkErrorMessage(err));
+    }
   }
 
-  async function confermaConsegna(c: CommessaRecord) {
-    const saldo = parseImporto(saldoConsegna);
-    if (saldo === "errore") {
-      showToast("Importo del saldo non valido");
+  async function crea(dati: Record<string, unknown>) {
+    salvataggioIniziato();
+    const body = await createCommessaRequest(dati);
+    aggiorna(body.commesse);
+    modificato.current = false;
+    setCreating(false);
+    setQuery("");
+    cambiaVista("aperte");
+    setClienteNuova(undefined);
+    setCreata({ ...body.commessa, giaPresente: Boolean(body.giaPresente) });
+    window.scrollTo({ top: 0 });
+  }
+
+  async function elimina(c: CommessaRecord) {
+    if (
+      !(await confirmAction({
+        title: `Eliminare la commessa n. ${c.numero}?`,
+        description: `La commessa di ${c.cliente} non potrà essere recuperata.${
+          c.puntiAssegnati ? " I punti fedeltà già accreditati al cliente restano." : ""
+        }`,
+        confirmLabel: "Elimina commessa",
+        tone: "danger",
+      }))
+    )
       return;
+    setBusy(c.numero);
+    salvataggioIniziato();
+    try {
+      aggiorna((await deleteCommessaRequest(c.numero)).commesse);
+      modificato.current = false;
+      setPannello(null);
+      setCreata((x) => (x?.numero === c.numero ? null : x));
+      showToast(`Commessa n. ${c.numero} eliminata`);
+    } catch (err) {
+      showToast(networkErrorMessage(err));
+    } finally {
+      setBusy(null);
     }
-    setConsegna(null);
-    await patch(
-      c.numero,
-      { stato: "ritirata", ritirataIl: c.ritirataIl ?? todayIso(), saldo },
-      `Scheda n. ${c.numero} consegnata — spostata in archivio`
-    );
   }
 
   return (
-    <div className="wrap">
+    <div className="wrap commesse">
       <div className="page-header with-action">
         <div className="page-header-text">
           <h1>Commesse</h1>
-          <p className="sub">Ordini e riparazioni: cosa aspetta, cosa è arrivato, cosa è stato ritirato.</p>
+          <p className="sub">Ordini e riparazioni: chi avvisare, cosa consegnare.</p>
         </div>
-        <button className="btn primary" type="button" onClick={() => setCreating((v) => !v)}>
-          {creating ? "Annulla" : "+ Nuova commessa"}
-        </button>
+        {creating ? null : (
+          <button className="btn primary" type="button" onClick={apriNuova}>
+            + Nuova commessa
+          </button>
+        )}
       </div>
 
+      {creata ? <AvvisoCreata creata={creata} onChiudi={() => setCreata(null)} /> : null}
+
       {creating ? (
-        <div className="panel" style={{ marginBottom: 16 }}>
+        <section className="panel" aria-label="Nuova commessa">
           <h2>Nuova commessa</h2>
-          <form onSubmit={handleCreate}>
-            <div className="chips" style={{ marginBottom: 12 }}>
-              {(
-                [
-                  ["vendita", "Vendita"],
-                  ["riparazione", "Riparazione"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`chip ${form[key] ? "active" : ""}`}
-                  onClick={() => setForm({ ...form, [key]: !form[key] })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="form-grid">
-              <div className="field">
-                <label htmlFor="banco-cliente">Cliente</label>
-                <AutocompleteInput
-                  id="banco-cliente"
-                  value={form.cliente}
-                  onChange={(v) => setForm({ ...form, cliente: v })}
-                  options={clienti.map((c) => ({ value: c.nome, sublabel: c.telefono }))}
-                  onSelect={(o) => {
-                    if (!form.telefono) {
-                      const match = clienti.find((c) => c.nome === o.value);
-                      if (match?.telefono) setForm({ ...form, cliente: o.value, telefono: match.telefono });
-                    }
-                  }}
-                  autoFocus
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="banco-telefono">Telefono</label>
-                <input
-                  id="banco-telefono"
-                  inputMode="tel"
-                  required
-                  value={form.telefono}
-                  onChange={(e) => setForm({ ...form, telefono: e.target.value })}
-                />
-              </div>
-              {/* La cosa più importante della scheda: senza, resta una
-                  commessa che non dice cosa è stato ordinato. Occupa due
-                  colonne e sta in alto perché è la prima cosa che si
-                  scrive prendendo l'ordine al banco. */}
-              <div className="field banco-field-wide">
-                <label htmlFor="banco-articolo">Cosa ordina il cliente</label>
-                <textarea
-                  id="banco-articolo"
-                  rows={2}
-                  placeholder="Modello, misura, colore, quantità…"
-                  value={form.richiesteParticolari}
-                  onChange={(e) => setForm({ ...form, richiesteParticolari: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="banco-operatore">Operatore</label>
-                <select
-                  id="banco-operatore"
-                  value={form.operatore}
-                  onChange={(e) => setForm({ ...form, operatore: e.target.value })}
-                >
-                  <option value="">—</option>
-                  {operatori.map((o) => (
-                    <option key={o} value={o}>
-                      {o}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="banco-fornitore">Fornitore</label>
-                <input
-                  id="banco-fornitore"
-                  value={form.fornitore}
-                  onChange={(e) => setForm({ ...form, fornitore: e.target.value })}
-                  placeholder="Da chi si ordina"
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="banco-data-ordine">Data ordine</label>
-                <input
-                  id="banco-data-ordine"
-                  type="date"
-                  value={form.dataOrdine}
-                  onChange={(e) => setForm({ ...form, dataOrdine: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="banco-saldo">Prezzo da saldare alla consegna</label>
-                <input
-                  id="banco-saldo"
-                  inputMode="decimal"
-                  placeholder="0,00"
-                  value={form.saldo}
-                  onChange={(e) => setForm({ ...form, saldo: e.target.value })}
-                />
-              </div>
-            </div>
-            <div className="card-actions" style={{ marginTop: 16 }}>
-              <button className="btn primary" type="submit" disabled={saving}>
-                {saving ? "Creazione…" : "Crea commessa"}
-              </button>
-            </div>
-          </form>
-        </div>
+          <CommessaForm
+            commessa={null}
+            clienteIniziale={clienteNuova}
+            clienti={clienti}
+            operatori={operatori}
+            onSalva={crea}
+            onAnnulla={apriNuova}
+            onModificato={(m) => {
+              modificato.current = m;
+            }}
+          />
+        </section>
       ) : null}
 
-      <div className="panel">
+      <div className="panel commesse-elenco">
         <input
           className="searchbox"
-          placeholder="Cerca per numero, cliente, telefono…"
+          type="search"
+          aria-label="Cerca una commessa"
+          placeholder="Numero, cliente, telefono o articolo…"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setQuante(PER_VOLTA);
+          }}
         />
-        <div className="chips" style={{ margin: "12px 0 16px" }}>
-          <button
-            type="button"
-            className={`chip ${vista === "aperte" ? "active" : ""}`}
-            onClick={() => setVista("aperte")}
-          >
-            Da lavorare ({aperte.length})
-          </button>
-          <button
-            type="button"
-            className={`chip ${vista === "archivio" ? "active" : ""}`}
-            onClick={() => setVista("archivio")}
-          >
-            Archivio ({archivio.length})
-          </button>
+        <div className="commesse-viste" role="group" aria-label="Quali commesse mostrare">
+          {VISTE.map((v) => (
+            <button key={v.key} type="button" aria-pressed={vista === v.key} onClick={() => cambiaVista(v.key)}>
+              {v.label} <b>{cercate.filter((c) => inVista(c, v.key)).length}</b>
+            </button>
+          ))}
         </div>
 
         {elenco.length === 0 ? (
-          <p className="hint" style={{ margin: 0 }}>
-            {commesse.length === 0
-              ? "Nessuna commessa ancora registrata."
-              : query.trim()
-                ? vista === "aperte" && archivio.length > 0
-                  ? `Nessuna commessa aperta corrisponde alla ricerca, ma ${archivio.length === 1 ? "ce n'è una" : `ce ne sono ${archivio.length}`} in archivio.`
-                  : "Nessuna commessa corrisponde alla ricerca."
-                : vista === "archivio"
-                  ? "Nessuna commessa ritirata: l'archivio è vuoto."
-                  : "Nessuna commessa da lavorare."}
-          </p>
+          <div className="commesse-vuoto">
+            {commesse.length === 0 ? (
+              <p>Nessuna commessa ancora registrata. La prima si crea con «Nuova commessa».</p>
+            ) : query.trim() ? (
+              <>
+                <p>
+                  {altrove > 0
+                    ? `Qui non c'è niente per «${query.trim()}», ma altrove ${altrove === 1 ? "c'è una commessa" : `ci sono ${altrove} commesse`}.`
+                    : `Nessuna commessa corrisponde a «${query.trim()}».`}
+                </p>
+                {altrove > 0 ? (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => cambiaVista(cercate.some((c) => c.stato !== "ritirata") ? "aperte" : "ritirata")}
+                  >
+                    {cercate.some((c) => c.stato !== "ritirata") ? "Vedi fra le aperte" : "Vedi in archivio"}
+                  </button>
+                ) : (
+                  <button type="button" className="btn" onClick={() => setQuery("")}>
+                    Cancella la ricerca
+                  </button>
+                )}
+              </>
+            ) : (
+              <p>{VISTE.find((v) => v.key === vista)?.vuota}</p>
+            )}
+          </div>
         ) : (
-          <ul className="banco-list">
-            {elenco.map((c) => {
-              const tipo =
-                [c.vendita && "Vendita", c.riparazione && "Riparazione"].filter(Boolean).join(" + ") || "Commessa";
-              const inCorso = busy === c.numero;
-              return (
-                <li key={c.numero} className="banco-item">
-                  <div className="banco-item-main">
-                    <span className="banco-item-top">
-                      <span className="banco-num">n. {c.numero}</span>
-                      <span className={`pill ${STATUS_PILL[c.stato]}`}>{COMMESSA_STATUS_LABEL[c.stato]}</span>
-                    </span>
-                    <span className="banco-cliente">{c.cliente}</span>
-                    <span className="banco-meta">
-                      {tipo}
-                      {c.telefono ? ` · ${c.telefono}` : ""}
-                      {c.fornitore ? ` · da ${c.fornitore}` : ""}
-                      {c.operatore ? ` · ${c.operatore}` : ""}
-                      {c.stato === "ritirata" ? ` · ritirata il ${fmtDate(c.ritirataIl)}` : ""}
-                      {c.saldo != null ? ` · da saldare ${fmtEuro(c.saldo)}` : ""}
-                    </span>
-                  </div>
-
-                  <div className="banco-item-actions">
-                    {c.stato === "in_lavorazione" ? (
-                      <button
-                        className="btn"
-                        type="button"
-                        disabled={inCorso}
-                        onClick={() =>
-                          patch(
-                            c.numero,
-                            { stato: "pronta", prontaIl: c.prontaIl ?? todayIso() },
-                            `Scheda n. ${c.numero}: cliente avvisato`
-                          )
-                        }
-                      >
-                        Avvisato cliente
+          <ul className="commesse-schede">
+            {elenco.slice(0, quante).map((c) => (
+              <SchedaBanco
+                key={c.numero}
+                commessa={c}
+                nuova={creata?.numero === c.numero}
+                occupata={busy === c.numero}
+                pannello={pannello?.numero === c.numero ? pannello.tipo : null}
+                onAvvisato={() => avvisato(c)}
+                onPannello={(tipo) => void apriPannello(tipo ? { numero: c.numero, tipo } : null)}
+              >
+                {pannello?.numero !== c.numero ? null : pannello.tipo === "consegna" ? (
+                  <ConsegnaForm
+                    commessa={c}
+                    onAnnulla={() => setPannello(null)}
+                    onConferma={async (saldo) => {
+                      await salva(
+                        c.numero,
+                        { stato: "ritirata", saldo },
+                        `Commessa n. ${c.numero} consegnata: ora è in archivio`
+                      );
+                      setPannello(null);
+                    }}
+                  />
+                ) : (
+                  <CommessaForm
+                    commessa={c}
+                    clienti={clienti}
+                    operatori={operatori}
+                    onAnnulla={() => void apriPannello(null)}
+                    onModificato={(m) => {
+                      modificato.current = m;
+                    }}
+                    onSalva={async (dati) => {
+                      const { stato } = dati as { stato?: CommessaRecord["stato"] };
+                      await salva(
+                        c.numero,
+                        dati,
+                        stato === "in_lavorazione"
+                          ? `Commessa n. ${c.numero} riportata a Ordinata`
+                          : stato === "pronta"
+                            ? `Commessa n. ${c.numero} riportata ad Avvisata`
+                            : `Commessa n. ${c.numero} aggiornata`
+                      );
+                      modificato.current = false;
+                      setPannello(null);
+                    }}
+                    passi={
+                      c.stato === "ritirata"
+                        ? [{ label: "Segnata per sbaglio? Riporta ad Avvisata", stato: "pronta", className: "btn-link commesse-indietro" }]
+                        : c.stato === "pronta"
+                          ? [{ label: "Segnata per sbaglio? Riporta a Ordinata", stato: "in_lavorazione", className: "btn-link commesse-indietro" }]
+                          : []
+                    }
+                    comandi={
+                      <button className="btn danger" type="button" onClick={() => elimina(c)}>
+                        Elimina
                       </button>
-                    ) : null}
-
-                    {c.stato === "pronta" ? (
-                      <button className="btn primary" type="button" disabled={inCorso} onClick={() => avviaConsegna(c)}>
-                        Consegna al cliente
-                      </button>
-                    ) : null}
-
-                    <a className="btn" href={`/api/documento-commessa?numero=${encodeURIComponent(c.numero)}`}>
-                      Stampa
-                    </a>
-
-                    <button
-                      className="btn"
-                      type="button"
-                      disabled={inCorso}
-                      onClick={() => (editing === c.numero ? setEditing(null) : startEdit(c))}
-                    >
-                      {editing === c.numero ? "Annulla modifica" : "Modifica"}
-                    </button>
-
-                    <button className="btn danger" type="button" disabled={inCorso} onClick={() => handleDelete(c)}>
-                      {inCorso ? "…" : "Elimina"}
-                    </button>
-                  </div>
-
-                  {editing === c.numero ? (
-                    <div className="panel" style={{ marginTop: 10 }}>
-                      <div className="status-steps">
-                        {commessaSteps(c.stato).map((s) => (
-                          <span key={s.label} className={`status-step ${s.className}`}>
-                            {s.label}
-                          </span>
-                        ))}
-                      </div>
-                      <div className="chips" style={{ marginBottom: 12 }}>
-                        {(
-                          [
-                            ["vendita", "Vendita"],
-                            ["riparazione", "Riparazione"],
-                          ] as const
-                        ).map(([key, label]) => (
-                          <button
-                            key={key}
-                            type="button"
-                            className={`chip ${editForm[key] ? "active" : ""}`}
-                            onClick={() => setEditForm({ ...editForm, [key]: !editForm[key] })}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="form-grid">
-                        <div className="field">
-                          <label htmlFor={`edit-cliente-${c.numero}`}>Cliente</label>
-                          <input
-                            id={`edit-cliente-${c.numero}`}
-                            value={editForm.cliente}
-                            onChange={(e) => setEditForm({ ...editForm, cliente: e.target.value })}
-                          />
-                        </div>
-                        <div className="field">
-                          <label htmlFor={`edit-telefono-${c.numero}`}>Telefono</label>
-                          <input
-                            id={`edit-telefono-${c.numero}`}
-                            inputMode="tel"
-                            value={editForm.telefono}
-                            onChange={(e) => setEditForm({ ...editForm, telefono: e.target.value })}
-                          />
-                        </div>
-                        <div className="field banco-field-wide">
-                          <label htmlFor={`edit-articolo-${c.numero}`}>Cosa ordina il cliente</label>
-                          <textarea
-                            id={`edit-articolo-${c.numero}`}
-                            rows={2}
-                            value={editForm.richiesteParticolari}
-                            onChange={(e) => setEditForm({ ...editForm, richiesteParticolari: e.target.value })}
-                          />
-                        </div>
-                        <div className="field">
-                          <label htmlFor={`edit-operatore-${c.numero}`}>Operatore</label>
-                          <select
-                            id={`edit-operatore-${c.numero}`}
-                            value={editForm.operatore}
-                            onChange={(e) => setEditForm({ ...editForm, operatore: e.target.value })}
-                          >
-                            <option value="">—</option>
-                            {operatori.map((o) => (
-                              <option key={o} value={o}>
-                                {o}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div className="field">
-                          <label htmlFor={`edit-fornitore-${c.numero}`}>Fornitore</label>
-                          <input
-                            id={`edit-fornitore-${c.numero}`}
-                            value={editForm.fornitore}
-                            onChange={(e) => setEditForm({ ...editForm, fornitore: e.target.value })}
-                          />
-                        </div>
-                        <div className="field">
-                          <label htmlFor={`edit-data-ordine-${c.numero}`}>Data ordine</label>
-                          <input
-                            id={`edit-data-ordine-${c.numero}`}
-                            type="date"
-                            value={editForm.dataOrdine}
-                            onChange={(e) => setEditForm({ ...editForm, dataOrdine: e.target.value })}
-                          />
-                        </div>
-                        <div className="field">
-                          <label htmlFor={`edit-saldo-${c.numero}`}>Prezzo da saldare alla consegna</label>
-                          <input
-                            id={`edit-saldo-${c.numero}`}
-                            inputMode="decimal"
-                            value={editForm.saldo}
-                            onChange={(e) => setEditForm({ ...editForm, saldo: e.target.value })}
-                          />
-                        </div>
-                      </div>
-                      <div className="card-actions" style={{ marginTop: 16 }}>
-                        <button className="btn primary" type="button" disabled={inCorso} onClick={() => saveEdit(c)}>
-                          {inCorso ? "Salvataggio…" : "Salva modifiche"}
-                        </button>
-                        <button className="btn ghost" type="button" onClick={() => setEditing(null)}>
-                          Annulla
-                        </button>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {consegna === c.numero ? (
-                    <div className="banco-consegna">
-                      <label htmlFor={`saldo-${c.numero}`}>Saldo incassato</label>
-                      <input
-                        id={`saldo-${c.numero}`}
-                        inputMode="decimal"
-                        placeholder="0,00"
-                        value={saldoConsegna}
-                        onChange={(e) => setSaldoConsegna(e.target.value)}
-                        autoFocus
-                      />
-                      <button className="btn primary" type="button" disabled={inCorso} onClick={() => confermaConsegna(c)}>
-                        {inCorso ? "Salvataggio…" : "Conferma consegna"}
-                      </button>
-                      <button className="btn ghost" type="button" onClick={() => setConsegna(null)}>
-                        Annulla
-                      </button>
-                    </div>
-                  ) : null}
-                </li>
-              );
-            })}
+                    }
+                  />
+                )}
+              </SchedaBanco>
+            ))}
           </ul>
         )}
+        {elenco.length > quante ? (
+          <button type="button" className="btn commesse-altre" onClick={() => setQuante((n) => n + PER_VOLTA)}>
+            Mostra altre ({elenco.length - quante})
+          </button>
+        ) : null}
       </div>
 
       <Toast message={toast} />
     </div>
+  );
+}
+
+function SchedaBanco({
+  commessa: c,
+  nuova,
+  occupata,
+  pannello,
+  onAvvisato,
+  onPannello,
+  children,
+}: {
+  commessa: CommessaRecord;
+  nuova: boolean;
+  occupata: boolean;
+  pannello: "consegna" | "modifica" | null;
+  onAvvisato: () => void;
+  onPannello: (tipo: "consegna" | "modifica" | null) => void;
+  children: React.ReactNode;
+}) {
+  const numeri = [c.telefono, c.cellulare].filter((t): t is string => Boolean(t));
+  const dettagli = [tipoCommessa(c), c.fornitore ? `da ${c.fornitore}` : null, c.operatore].filter(Boolean);
+  return (
+    <li className={`commesse-scheda ${nuova ? "nuova" : ""} ${pannello ? "aperta" : ""}`} aria-busy={occupata}>
+      <div className="commesse-scheda-testa">
+        <span className="commesse-num">n. {c.numero}</span>
+        <StatoCommessa commessa={c} />
+        {c.saldo != null ? (
+          <span className="commesse-prezzo">
+            <small>{c.stato === "ritirata" ? "saldato" : "da saldare"}</small> {fmtEuro(c.saldo)}
+          </span>
+        ) : null}
+      </div>
+      <h2 className="commesse-cliente">{c.cliente}</h2>
+      {c.richiesteParticolari ? <p className="commesse-cosa">{c.richiesteParticolari}</p> : null}
+      <p className="commesse-info">
+        {[quandoCommessa(c), ...dettagli].filter(Boolean).join(" · ")}
+      </p>
+      {numeri.length ? (
+        <p className="commesse-numeri">
+          {numeri.map((n) => (
+            <Telefono key={n} numero={n} />
+          ))}
+        </p>
+      ) : null}
+
+      {pannello ? null : (
+        <div className="commesse-scheda-azioni">
+          {/* Un solo pulsante pieno per scheda: il prossimo passo. */}
+          {c.stato === "in_lavorazione" ? (
+            <>
+              <button className="btn primary" type="button" disabled={occupata} onClick={onAvvisato}>
+                {occupata ? "Salvataggio…" : "Avvisato cliente"}
+              </button>
+              <button className="btn" type="button" disabled={occupata} onClick={() => onPannello("consegna")}>
+                Consegna
+              </button>
+            </>
+          ) : c.stato === "pronta" ? (
+            <button className="btn primary" type="button" disabled={occupata} onClick={() => onPannello("consegna")}>
+              Consegna al cliente
+            </button>
+          ) : null}
+          <LinkStampa numero={c.numero} />
+          <button className="btn" type="button" disabled={occupata} onClick={() => onPannello("modifica")}>
+            Modifica
+          </button>
+        </div>
+      )}
+      {children ? <div className="commesse-pannello">{children}</div> : null}
+    </li>
+  );
+}
+
+function ConsegnaForm({
+  commessa: c,
+  onConferma,
+  onAnnulla,
+}: {
+  commessa: CommessaRecord;
+  onConferma: (saldo: number | null) => Promise<void>;
+  onAnnulla: () => void;
+}) {
+  const [saldo, setSaldo] = useState(importoPerCampo(c.saldo));
+  const [errore, setErrore] = useState<string | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  const inInvio = useRef(false);
+  const id = `consegna-${c.numero}`;
+
+  async function conferma(e: React.FormEvent) {
+    e.preventDefault();
+    if (inInvio.current) return;
+    const importo = parseImporto(saldo);
+    if (importo === "errore") {
+      setErrore("Importo non valido: scrivi ad esempio 120,50");
+      return;
+    }
+    // Il campo svuotato cancellerebbe il prezzo dalla scheda, e con lui i
+    // punti del cliente: se un prezzo c'era, va detto quanto si è incassato.
+    if (importo === null && c.saldo) {
+      setErrore(`Scrivi quanto hai incassato (erano ${fmtEuro(c.saldo)}), oppure 0 se non ha pagato`);
+      return;
+    }
+    inInvio.current = true;
+    setErrore(null);
+    setSalvando(true);
+    try {
+      await onConferma(importo);
+    } catch (err) {
+      setErrore(networkErrorMessage(err));
+      setSalvando(false);
+    } finally {
+      inInvio.current = false;
+    }
+  }
+
+  return (
+    <form className="commesse-consegna" onSubmit={conferma} noValidate>
+      <div className="field">
+        <label htmlFor={id}>Saldo incassato</label>
+        <div className="field-euro">
+          <span className="field-euro-sign" aria-hidden="true">
+            €
+          </span>
+          <input
+            id={id}
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="0,00"
+            value={saldo}
+            disabled={salvando}
+            aria-invalid={errore ? true : undefined}
+            aria-describedby={errore ? `${id}-errore` : undefined}
+            onChange={(e) => {
+              setSaldo(e.target.value);
+              setErrore(null);
+            }}
+            onFocus={(e) => e.target.select()}
+            autoFocus
+          />
+        </div>
+      </div>
+      <button className="btn primary" type="submit" disabled={salvando}>
+        {salvando ? "Salvataggio…" : "Conferma consegna"}
+      </button>
+      <button className="btn ghost" type="button" disabled={salvando} onClick={onAnnulla}>
+        Annulla
+      </button>
+      {errore ? (
+        <p className="commesse-errore" id={`${id}-errore`} role="alert">
+          {errore}
+        </p>
+      ) : c.stato === "in_lavorazione" ? (
+        <p className="hint">Il cliente non risulta ancora avvisato: confermando, la commessa passa direttamente a Ritirata.</p>
+      ) : null}
+    </form>
   );
 }

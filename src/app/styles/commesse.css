@@ -1,0 +1,759 @@
+/* ===================================================================
+   Commesse: banco (/commesse) e amministrazione (/admin/commesse).
+   Tutto sotto prefisso "commesse-"; colori e pulsanti da globals.css.
+   =================================================================== */
+
+/* ---------- Comuni ---------- */
+.commesse-stato {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.commesse-stato .pill {
+  margin-left: 0;
+  white-space: nowrap;
+}
+
+.commesse-tel {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  font-size: 13.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.commesse-tel:hover {
+  text-decoration: underline;
+}
+
+.commesse-tel svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.commesse-errore {
+  margin: 6px 0 0;
+  color: var(--broken-fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.commesse-field-errore input {
+  border-color: var(--broken-fg);
+  background: var(--broken-bg);
+}
+
+.commesse-creata {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  border: 1px solid var(--ok-line);
+  border-radius: 16px;
+  background: var(--ok-bg);
+  font-size: 14px;
+}
+
+.commesse-creata p {
+  flex: 1 1 260px;
+  margin: 0;
+}
+
+.commesse-creata-azioni {
+  display: flex;
+  gap: 8px;
+}
+
+.commesse-creata .btn,
+.commesse-scheda-azioni .btn,
+.commesse-testata-azioni .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  text-decoration: none;
+}
+
+.commesse-vuoto {
+  padding: 34px 16px;
+  text-align: center;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.commesse-vuoto p {
+  margin: 0 0 14px;
+}
+
+.commesse-vuoto p:last-child {
+  margin: 0;
+}
+
+.commesse-altre {
+  display: block;
+  margin: 14px auto 0;
+}
+
+/* ---------- Avanzamento ---------- */
+.commesse-tappe {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.commesse-tappe .status-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.commesse-tappe small {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.commesse-testata {
+  margin-bottom: 18px;
+}
+
+.commesse-testata-azioni {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.commesse-indietro {
+  min-height: 34px;
+  color: var(--accent-ink);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ---------- Modulo ---------- */
+.commesse-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.commesse-form .field {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.commesse-largo {
+  grid-column: 1 / -1;
+}
+
+.commesse-label {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.commesse-scelta {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.commesse-scelta button {
+  min-height: 38px;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+  font: 600 13px var(--sans);
+}
+
+.commesse-scelta button[aria-pressed="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+
+.commesse-chiusura {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.commesse-chiusura h3 {
+  margin: 0;
+  font-family: var(--heading);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.commesse-form .banner {
+  margin: 16px 0 0;
+}
+
+.commesse-form-azioni {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.commesse-form-extra {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* ---------- Banco ---------- */
+.commesse-viste {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 14px;
+}
+
+.commesse-viste button {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  cursor: pointer;
+  font: 600 13px var(--sans);
+}
+
+.commesse-viste b {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.commesse-viste button[aria-pressed="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+
+.commesse-schede {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.commesse-scheda {
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.commesse-scheda.nuova,
+.commesse-scheda.aperta {
+  border-color: var(--accent);
+}
+
+.commesse-scheda-testa {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.commesse-num {
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.commesse-prezzo {
+  margin-left: auto;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.commesse-prezzo small {
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.commesse-scheda .commesse-cliente {
+  margin: 8px 0 0;
+  font-family: var(--heading);
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.commesse-cosa {
+  display: -webkit-box;
+  margin: 3px 0 0;
+  overflow: hidden;
+  font-size: 14.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.commesse-info {
+  margin: 5px 0 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.commesse-numeri {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 0;
+}
+
+.commesse-scheda-azioni {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.commesse-pannello {
+  margin-top: 14px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.commesse-consegna {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.commesse-consegna .field {
+  width: 180px;
+  margin: 0;
+}
+
+.commesse-consegna .field input {
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.commesse-consegna .btn {
+  min-height: 48px;
+}
+
+.commesse-consegna > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* ---------- Amministrazione ---------- */
+.commesse-tessere {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.commesse-tessere button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  font-family: var(--sans);
+  text-align: left;
+}
+
+.commesse-tessere button:hover {
+  background: var(--surface-hover);
+}
+
+.commesse-tessere b {
+  font-family: var(--heading);
+  font-size: 24px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.commesse-tessere span {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.commesse-tessere small {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.commesse-tessere .allerta b {
+  color: var(--clean-fg);
+}
+
+.commesse-tessere button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.commesse-filtri {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+
+.commesse-filtri select {
+  max-width: 100%;
+  min-height: 40px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 600 13px var(--sans);
+}
+
+.commesse-colonne,
+.commesse-riga {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 130px 104px 150px 18px;
+  align-items: center;
+  gap: 14px;
+}
+
+.commesse-colonne {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.commesse-colonne span:nth-child(4),
+.commesse-riga-prezzo {
+  text-align: right;
+}
+
+.commesse-righe {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.commesse-righe > li {
+  border-bottom: 1px solid var(--line);
+}
+
+.commesse-righe > li:last-child {
+  border-bottom: 0;
+}
+
+.commesse-riga {
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font: 400 13.5px var(--sans);
+  text-align: left;
+}
+
+.commesse-riga:hover,
+.aperta > .commesse-riga {
+  background: var(--surface-hover);
+}
+
+.commesse-riga:focus-visible,
+.commesse-tessere button:focus-visible,
+.commesse-viste button:focus-visible,
+.commesse-scelta button:focus-visible,
+.commesse-tel:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.commesse-riga-num {
+  color: var(--ink-soft);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.commesse-riga-chi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.commesse-riga-chi strong {
+  font-size: 14.5px;
+  overflow-wrap: anywhere;
+}
+
+.commesse-riga-chi > span,
+.commesse-riga-fornitore {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commesse-riga-chi small {
+  color: var(--ink-soft);
+  font-size: 12.5px;
+}
+
+.commesse-riga-prezzo {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.commesse-freccia {
+  width: 18px;
+  height: 18px;
+  color: var(--ink-soft);
+}
+
+.aperta > .commesse-riga .commesse-freccia {
+  transform: rotate(180deg);
+}
+
+.commesse-dettaglio {
+  margin: 6px 0 16px;
+  padding: 18px;
+  border-radius: 16px;
+  background: var(--bg);
+}
+
+.commesse-dettaglio .commesse-scelta {
+  background: var(--surface);
+}
+
+@media (max-width: 860px) {
+  .commesse-tessere {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .commesse-tessere button {
+    grid-column: span 2;
+    padding: 12px;
+  }
+
+  .commesse-tessere button:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+
+  .commesse-colonne {
+    display: none;
+  }
+
+  .commesse-riga {
+    grid-template-columns: auto minmax(0, 1fr) auto 18px;
+    grid-template-areas:
+      "num stato prezzo freccia"
+      "chi chi chi chi"
+      "forn forn forn forn";
+    gap: 6px 10px;
+    padding: 14px 4px;
+  }
+
+  .commesse-riga-num {
+    grid-area: num;
+  }
+
+  .commesse-riga-num::before {
+    content: "n. ";
+  }
+
+  .commesse-riga-chi {
+    grid-area: chi;
+  }
+
+  .commesse-riga-chi > span {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .commesse-riga-fornitore {
+    grid-area: forn;
+    color: var(--ink-soft);
+    font-size: 12.5px;
+  }
+
+  .commesse-riga-fornitore:empty {
+    display: none;
+  }
+
+  .commesse-riga-fornitore::before {
+    content: "Fornitore: ";
+  }
+
+  .commesse-riga-prezzo {
+    grid-area: prezzo;
+  }
+
+  .commesse-riga .commesse-stato {
+    grid-area: stato;
+  }
+
+  .commesse-freccia {
+    grid-area: freccia;
+  }
+}
+
+/* ---------- Telefono ---------- */
+@media (max-width: 560px) {
+  .commesse .page-header .btn {
+    width: 100%;
+  }
+
+  .commesse .panel {
+    padding: 16px 14px;
+    border-radius: 18px;
+  }
+
+  .commesse-viste {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .commesse-viste button {
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: center;
+    gap: 1px;
+    padding: 8px 2px;
+    border-radius: 12px;
+    font-size: 12.5px;
+  }
+
+  .commesse-viste b {
+    margin: 0;
+    font-size: 17px;
+  }
+
+  .commesse-scheda {
+    padding: 14px;
+    /* Sotto la barra in alto, che sul telefono è agganciata e alta. */
+    scroll-margin-top: 200px;
+  }
+
+  .commesse-scheda-azioni {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .commesse-scheda-azioni .btn {
+    padding-inline: 8px;
+  }
+
+  .commesse-scheda-azioni .btn.primary {
+    grid-column: 1 / -1;
+  }
+
+  /* Con tre pulsanti secondari l'ultimo non resta solo a metà riga. */
+  .commesse-scheda-azioni .btn.primary + .btn:nth-last-child(3) ~ .btn:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .commesse-consegna .field,
+  .commesse-consegna .btn,
+  .commesse-form-azioni > .btn {
+    width: 100%;
+  }
+
+  .commesse-form-extra {
+    width: 100%;
+    margin: 8px 0 0;
+  }
+
+  .commesse-form-extra .btn {
+    flex: 1;
+  }
+
+  .commesse-tessere {
+    gap: 8px;
+  }
+
+  .commesse-tessere small {
+    display: none;
+  }
+
+  .commesse-filtri select {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+
+  .commesse-dettaglio {
+    padding: 14px;
+  }
+
+  .commesse-testata-azioni .btn {
+    flex: 1 1 140px;
+  }
+}
+
+@media (pointer: coarse) {
+  .commesse-tel,
+  .commesse-indietro,
+  .commesse-scelta button,
+  .commesse-viste button,
+  .commesse-filtri select,
+  .commesse-form .chip {
+    min-height: 44px;
+  }
+}

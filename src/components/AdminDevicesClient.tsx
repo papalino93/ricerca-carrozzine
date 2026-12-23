@@ -1,21 +1,173 @@
 "use client";
 
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { networkErrorMessage, readJson } from "@/lib/fetch-json";
-import { useMemo, useRef, useState } from "react";
-import { ARCHIVE_LABEL, STATUS_COLOR, STATUS_LABEL, STATUS_OPTIONS, type Device, type DeviceStatus } from "@/lib/device-types";
-import { DeviceDetailModal } from "./DeviceDetailModal";
-import { DocumentPanel } from "./DocumentPanel";
+import { todayIso } from "@/lib/dates";
+import {
+  ARCHIVE_LABEL,
+  fotoSicura,
+  ricongiungiFoto,
+  STATUS_COLOR,
+  STATUS_LABEL,
+  STATUS_OPTIONS,
+  type Device,
+  type DeviceLeggero,
+  type DeviceStatus,
+} from "@/lib/device-types";
+import { AVVISI, giorniA, giorniDa, haAvviso, IN_SCADENZA_GG, testoAvviso, type Avviso } from "@/lib/device-alerts";
+import {
+  filtraDispositivi,
+  FILTRI_VUOTI,
+  ORDINI,
+  prossimoCodice,
+  scriviFiltri,
+  type Filtri,
+  type Ordine,
+} from "@/lib/device-filters";
 import type { DocumentoTipo } from "@/lib/pdf/VerbaleDocument";
 import type { Tariffa } from "@/lib/tariffe-types";
+import { useAutoRefresh } from "@/lib/use-auto-refresh";
+import { DeviceDetailModal } from "./DeviceDetailModal";
+import { DocumentPanel } from "./DocumentPanel";
 import { StatTiles } from "./StatTiles";
 import { DeviceYearlyStats } from "./DeviceYearlyStats";
 import { Toast } from "./Toast";
-import { useAutoRefresh } from "@/lib/use-auto-refresh";
-import { matchesQuery } from "@/lib/search-match";
 import { IconNoleggio, IconRestituzione, IconSanificato, IconVerificato } from "./ReceptionIcons";
 import { useConfirm } from "./ConfirmDialog";
 
-const EMPTY_FORM: Device = {
+const TUTTI = "__all__";
+
+const COLORE_AVVISO: Record<Avviso, string> = {
+  scaduti: STATUS_COLOR.guasto,
+  "in-scadenza": STATUS_COLOR.da_pulire,
+  lunghi: STATUS_COLOR.da_pulire,
+  sanificazione: STATUS_COLOR.da_pulire,
+  incompleti: STATUS_COLOR.da_verificare,
+};
+
+function fmtDate(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  if (!y || !m || !d) return iso;
+  return `${d}/${m}/${y}`;
+}
+
+function giorni(n: number): string {
+  return n === 1 ? "1 giorno" : `${n} giorni`;
+}
+
+/** Quando rientra, detto come lo direbbe chi sta al banco. */
+function Rientro({ device, oggi }: { device: Device; oggi: string }) {
+  const g = giorniA(device.alPrevisto, oggi);
+  if (g == null || !device.alPrevisto) {
+    const da = giorniDa(device.dal, oggi);
+    return <span className="mag-rientro">{da != null && da > 0 ? `fuori da ${giorni(da)}` : "senza data di rientro"}</span>;
+  }
+  if (g < 0) return <span className="mag-rientro scaduto">scaduto da {giorni(-g)}</span>;
+  if (g === 0) return <span className="mag-rientro vicino">rientro oggi</span>;
+  if (g <= IN_SCADENZA_GG) return <span className="mag-rientro vicino">rientro tra {giorni(g)}</span>;
+  return <span className="mag-rientro">rientro {fmtDate(device.alPrevisto)}</span>;
+}
+
+type AzioneRapida = "restituzione" | "sanificazione" | "verifica";
+
+const AZIONI: Record<
+  AzioneRapida,
+  { conferma: { title: (c: string) => string; description: string; confirmLabel: string } | null; fatto: string }
+> = {
+  restituzione: {
+    conferma: {
+      title: (c) => `Segnare ${c} come restituito?`,
+      description: "L'ausilio passerà in “Da pulire”. Cliente e date restano nello storico.",
+      confirmLabel: "Segna restituito",
+    },
+    fatto: "segnato come restituito",
+  },
+  sanificazione: { conferma: null, fatto: "sanificato: ora è disponibile" },
+  verifica: {
+    conferma: {
+      title: (c) => `Confermi di aver controllato ${c}?`,
+      description: "L'ausilio verrà segnato come disponibile.",
+      confirmLabel: "Segna disponibile",
+    },
+    fatto: "verificato: ora è disponibile",
+  },
+};
+
+/** Il prossimo passo dell'ausilio secondo il suo stato, a un solo tocco. */
+function PulsanteAzione({
+  device: d,
+  inCorso,
+  onNoleggia,
+  onAzione,
+}: {
+  device: Device;
+  /** Codice dell'ausilio con un'operazione in corso, se ce n'è una. */
+  inCorso: string | null;
+  onNoleggia: () => void;
+  onAzione: (tipo: AzioneRapida) => void;
+}) {
+  if (d.archiviato || d.stato === "guasto") return null;
+  const passo = {
+    disponibile: { testo: "Noleggia", aria: "Noleggia", icona: <IconNoleggio />, esegui: onNoleggia },
+    noleggiato: {
+      testo: "Restituito",
+      aria: "Segna restituito",
+      icona: <IconRestituzione />,
+      esegui: () => onAzione("restituzione"),
+    },
+    da_pulire: {
+      testo: "Sanificato",
+      aria: "Segna sanificato",
+      icona: <IconSanificato />,
+      esegui: () => onAzione("sanificazione"),
+    },
+    da_verificare: {
+      testo: "Verificato",
+      aria: "Segna verificato",
+      icona: <IconVerificato />,
+      esegui: () => onAzione("verifica"),
+    },
+  }[d.stato];
+  return (
+    <button
+      className={`btn mag-azione ${d.stato}`}
+      type="button"
+      aria-label={`${passo.aria} ${d.codice}`}
+      disabled={inCorso != null}
+      onClick={(e) => {
+        e.stopPropagation();
+        passo.esegui();
+      }}
+    >
+      <span className="mag-azione-icona" aria-hidden="true">
+        {passo.icona}
+      </span>
+      {inCorso === d.codice ? "Un attimo…" : passo.testo}
+    </button>
+  );
+}
+
+interface SchedaAperta {
+  device: Device;
+  isNew: boolean;
+  autoRent?: boolean;
+  /** Codice di partenza quando si duplica: serve a seguirne la numerazione. */
+  duplicatoDa?: string;
+}
+
+interface AdminDevicesClientProps {
+  initialDevices: Device[];
+  initialFiltri: Filtri;
+  /** Scheda da aprire subito (link /admin?codice=…). */
+  initialCodice: string | null;
+  categories: string[];
+  tariffe: Tariffa[];
+  /** Anagrafica clienti, solo nome e telefono: suggerisce i nomi già noti
+   * quando si noleggia un ausilio, come già in Commesse. */
+  clienti: { nome: string; telefono: string | null }[];
+}
+
+const NUOVA_SCHEDA: Device = {
   codice: "",
   categoria: "",
   marca: "",
@@ -44,111 +196,116 @@ const EMPTY_FORM: Device = {
   notaNoleggio: null,
 };
 
-type IssueFilter = "stale" | "incomplete" | "overdue" | "duesoon" | "longrental" | null;
-
-// Soglia oltre la quale un noleggio va ricontrollato anche senza una data
-// di rientro prevista scaduta (es. rientro previsto mai impostato): a
-// differenza di overdueCount/dueSoonCount, guarda solo da quanto è iniziato
-// il noleggio, non se una scadenza è stata superata.
-const LONG_RENTAL_DAYS = 30;
-
-function daysSince(iso: string | null): number | null {
-  if (!iso) return null;
-  return Math.round((Date.now() - new Date(iso).getTime()) / 86_400_000);
-}
-
-function fmtDate(iso: string | null): string {
-  if (!iso) return "—";
-  const [y, m, d] = (iso.includes("T") ? iso.slice(0, 10) : iso).split("-");
-  if (!y || !m || !d) return iso;
-  return `${d}/${m}/${y}`;
-}
-
-/** Giorni da oggi a una data futura (negativo se già passata). */
-function daysUntil(iso: string | null): number | null {
-  if (!iso) return null;
-  return Math.round((new Date(iso).getTime() - Date.now()) / 86_400_000);
-}
-
-interface AdminDevicesClientProps {
-  initialDevices: Device[];
-  categories: string[];
-  tariffe: Tariffa[];
-  /** Anagrafica clienti, solo nome e telefono: suggerisce i nomi già noti
-   * quando si noleggia un ausilio, come già in Commesse. */
-  clienti: { nome: string; telefono: string | null }[];
-}
-
-export function AdminDevicesClient({ initialDevices, categories, tariffe, clienti }: AdminDevicesClientProps) {
+export function AdminDevicesClient({
+  initialDevices,
+  initialFiltri,
+  initialCodice,
+  categories,
+  tariffe,
+  clienti,
+}: AdminDevicesClientProps) {
   const confirmAction = useConfirm();
   const [devices, setDevices] = useState(initialDevices);
-  const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
-  const [detail, setDetail] = useState<{ device: Device; isNew: boolean; autoRent?: boolean } | null>(null);
+  const [filtri, setFiltri] = useState(initialFiltri);
+  const [detail, setDetail] = useState<SchedaAperta | null>(() => {
+    const d = initialCodice ? initialDevices.find((x) => x.codice === initialCodice) : undefined;
+    return d ? { device: d, isNew: false } : null;
+  });
   const [detailKey, setDetailKey] = useState(0);
-  const [categoryFilter, setCategoryFilter] = useState("Tutte");
-  const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<Set<DeviceStatus>>(
-    new Set(STATUS_OPTIONS.map((o) => o.key))
-  );
-  const [issueFilter, setIssueFilter] = useState<IssueFilter>(null);
-  // I dispositivi venduti/rottamati restano nel magazzino (storico intatto)
-  // ma non devono intasare la vista normale: nascosti finché non si chiede
-  // esplicitamente di vederli.
-  const [showArchived, setShowArchived] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [mostraStats, setMostraStats] = useState(false);
+  const [inCorso, setInCorso] = useState<string | null>(null);
+  const [errore, setErrore] = useState<string | null>(null);
   const [docPrompt, setDocPrompt] = useState<{ device: Device; tipo: DocumentoTipo } | null>(null);
+  const [aggiornamento, setAggiornamento] = useState<{ ora: Date | null; stato: "fermo" | "in-corso" | "fallito" }>({
+    ora: null,
+    stato: "fermo",
+  });
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // "Vedi →" in Attenzione cambia i filtri ma l'elenco filtrato è sotto,
-  // fuori dallo schermo: senza scroll sembrava che il pulsante non facesse
-  // nulla (l'utente lo cliccava e non vedeva cambiare niente in vista). Un
-  // id invece di un ref: un ref catturato dentro l'array memoizzato di
-  // "alerts" viene segnalato dal linter come lettura potenziale durante il
-  // render, anche se qui scatta solo dentro un onClick.
-  function goToList() {
-    document.getElementById("device-list")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
+  const elencoRef = useRef<HTMLElement>(null);
+  const devicesRef = useRef(initialDevices);
+  // Quante modifiche sono state applicate: un aggiornamento automatico
+  // partito PRIMA di una modifica e arrivato dopo porterebbe a schermo il
+  // magazzino di prima, facendo ricomparire "Noleggia" su un ausilio appena
+  // noleggiato.
+  const versioneRef = useRef(0);
+  const oggi = todayIso();
+
+  // Le foto sono dentro la pagina come testo: inserirle anche nell'HTML
+  // iniziale raddoppierebbe quello che il telefono deve scaricare per aprirla.
+  const idratato = useSyncExternalStore(
+    () => () => undefined,
+    () => true,
+    () => false
+  );
+
+  // Filtri nell'indirizzo, con un attimo di respiro: Safari blocca chi lo
+  // riscrive a ogni lettera digitata.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const url = `${window.location.pathname}${scriviFiltri(filtri)}`;
+      if (url !== window.location.pathname + window.location.search) window.history.replaceState(null, "", url);
+    }, 400);
+    return () => clearTimeout(t);
+  }, [filtri]);
 
   function showToast(message: string) {
     setToast(message);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2400);
+    toastTimer.current = setTimeout(() => setToast(null), 3200);
   }
 
-  async function refreshDevices() {
+  function mostra(arrivati: DeviceLeggero[]) {
+    const esito = ricongiungiFoto(devicesRef.current, arrivati);
+    devicesRef.current = esito.devices;
+    setDevices(esito.devices);
+    return esito.mancanti;
+  }
+
+  /** Elenco appena restituito dal server dopo una modifica. */
+  function applicaModifica(arrivati: DeviceLeggero[]) {
+    versioneRef.current += 1;
+    if (mostra(arrivati)) void refreshDevices(true);
+  }
+
+  async function refreshDevices(conFoto = false) {
+    const versione = versioneRef.current;
+    setAggiornamento((a) => ({ ...a, stato: "in-corso" }));
     try {
-      // ?vista=admin: a differenza della pagina di ricerca, qui servono
-      // anche telefono e numero contratto per operare sui noleggi.
-      const res = await fetch("/api/dispositivi?vista=admin");
+      const res = await fetch(`/api/dispositivi?vista=admin${conFoto ? "" : "&foto=no"}`);
       const body = await readJson(res);
-      if (!res.ok) return;
-      setDevices(body.devices);
-      setLastRefresh(new Date());
+      if (!res.ok || !Array.isArray(body.devices)) throw new Error(body.error);
+      if (versione === versioneRef.current) {
+        // Una foto cambiata da un'altra postazione: solo allora si riscaricano.
+        if (mostra(body.devices) && !conFoto) return void refreshDevices(true);
+      }
+      setAggiornamento({ ora: new Date(), stato: "fermo" });
     } catch {
-      // Silenzioso: un aggiornamento in background che fallisce non deve
-      // interrompere chi sta lavorando con i dati già a schermo. La modale
-      // di un dispositivo aperta resta com'è: ha una sua copia locale,
-      // decisa quando è stata aperta.
+      // Discreto: un aggiornamento automatico che fallisce non deve
+      // interrompere chi sta lavorando con i dati già a schermo.
+      setAggiornamento((a) => ({ ...a, stato: "fallito" }));
     }
   }
 
   useAutoRefresh(refreshDevices);
 
-  const marche = useMemo(
-    () => Array.from(new Set(devices.map((d) => d.marca).filter(Boolean))).sort(),
-    [devices]
-  );
+  const attivi = useMemo(() => devices.filter((d) => !d.archiviato), [devices]);
+  const archiviati = devices.length - attivi.length;
+
+  const marche = useMemo(() => [...new Set(devices.map((d) => d.marca).filter(Boolean))].sort(), [devices]);
   const sottocategorie = useMemo(
-    () => Array.from(new Set(devices.map((d) => d.sottocategoria).filter(Boolean))).sort() as string[],
+    () => [...new Set(devices.map((d) => d.sottocategoria).filter((s): s is string => Boolean(s)))].sort(),
     [devices]
   );
+  // Anche le categorie rimaste solo sulle schede (tolte poi da Impostazioni):
+  // altrimenti quegli ausili non si potrebbero filtrare.
+  const categorieFiltro = useMemo(() => {
+    const conteggi = new Map<string, number>(categories.map((c) => [c, 0]));
+    for (const d of attivi) if (d.categoria) conteggi.set(d.categoria, (conteggi.get(d.categoria) ?? 0) + 1);
+    return [...conteggi];
+  }, [categories, attivi]);
 
-  // Un dispositivo venduto/rottamato non è più magazzino attivo: contarlo
-  // qui gonfierebbe le tessere di stato con unità che non ci sono più.
-  const activeDevices = useMemo(() => devices.filter((d) => !d.archiviato), [devices]);
-  const archivedCount = devices.length - activeDevices.length;
-
-  const stats = useMemo(() => {
+  const perStato = useMemo(() => {
     const counts: Record<DeviceStatus, number> = {
       disponibile: 0,
       noleggiato: 0,
@@ -156,558 +313,419 @@ export function AdminDevicesClient({ initialDevices, categories, tariffe, client
       guasto: 0,
       da_verificare: 0,
     };
-    for (const d of activeDevices) counts[d.stato] += 1;
+    for (const d of attivi) counts[d.stato] += 1;
     return counts;
-  }, [activeDevices]);
+  }, [attivi]);
 
-  const alerts = useMemo(() => {
-    // Attenzione al caso "mai sanificato": con `?? 0` un ausilio senza
-    // alcuna data di sanificazione risultava a 0 giorni, quindi "a posto",
-    // mentre uno sanificato 31 giorni fa veniva segnalato. Esattamente al
-    // contrario del rischio reale. Nessuna data = caso peggiore.
-    const staleCount = activeDevices.filter(
-      (d) => d.stato === "disponibile" && (daysSince(d.sanificazione) ?? Infinity) > 30
-    ).length;
-    const incompleteCount = activeDevices.filter((d) => !(d.marca && d.modello)).length;
-    // Prima dell'introduzione di "AlPrevisto" non c'era alcun modo di sapere
-    // quali noleggi fossero scaduti: l'unico modo era ricordarselo o
-    // controllare il contratto cartaceo. Sono in overdueCount solo i
-    // noleggi CON una data prevista superata: senza data non si può dire
-    // che sia in ritardo, semplicemente non è stata impostata.
-    const overdueCount = activeDevices.filter(
-      (d) => d.stato === "noleggiato" && d.alPrevisto != null && (daysUntil(d.alPrevisto) ?? 1) < 0
-    ).length;
-    const dueSoonCount = activeDevices.filter((d) => {
-      if (d.stato !== "noleggiato" || d.alPrevisto == null) return false;
-      const days = daysUntil(d.alPrevisto);
-      return days != null && days >= 0 && days <= 7;
-    }).length;
-    const longRentalCount = activeDevices.filter(
-      (d) => d.stato === "noleggiato" && (daysSince(d.dal) ?? 0) > LONG_RENTAL_DAYS
-    ).length;
-    return [
-      longRentalCount > 0 && {
-        text: `${longRentalCount} noleggi attivi da oltre ${LONG_RENTAL_DAYS} giorni: da verificare`,
-        color: STATUS_COLOR.guasto,
-        onClick: () => {
-          setStatusFilter(new Set(["noleggiato"]));
-          setCategoryFilter("Tutte");
-          setIssueFilter("longrental");
-          goToList();
-        },
-      },
-      overdueCount > 0 && {
-        text: `${overdueCount} noleggi scaduti`,
-        color: STATUS_COLOR.guasto,
-        onClick: () => {
-          setStatusFilter(new Set(["noleggiato"]));
-          setCategoryFilter("Tutte");
-          setIssueFilter("overdue");
-          goToList();
-        },
-      },
-      dueSoonCount > 0 && {
-        text: `${dueSoonCount} noleggi in scadenza nei prossimi 7 giorni`,
-        color: STATUS_COLOR.da_verificare,
-        onClick: () => {
-          setStatusFilter(new Set(["noleggiato"]));
-          setCategoryFilter("Tutte");
-          setIssueFilter("duesoon");
-          goToList();
-        },
-      },
-      stats.da_pulire > 0 && {
-        text: `${stats.da_pulire} ausili in attesa di sanificazione`,
-        color: STATUS_COLOR.da_pulire,
-        onClick: () => {
-          setStatusFilter(new Set(["da_pulire"]));
-          setCategoryFilter("Tutte");
-          setIssueFilter(null);
-          goToList();
-        },
-      },
-      stats.guasto > 0 && {
-        text: `${stats.guasto} ausili guasti da riparare`,
-        color: STATUS_COLOR.guasto,
-        onClick: () => {
-          setStatusFilter(new Set(["guasto"]));
-          setCategoryFilter("Tutte");
-          setIssueFilter(null);
-          goToList();
-        },
-      },
-      stats.da_verificare > 0 && {
-        text: `${stats.da_verificare} ausili da verificare`,
-        color: STATUS_COLOR.da_verificare,
-        onClick: () => {
-          setStatusFilter(new Set(["da_verificare"]));
-          setCategoryFilter("Tutte");
-          setIssueFilter(null);
-          goToList();
-        },
-      },
-      staleCount > 0 && {
-        text: `${staleCount} sanificazioni scadute da oltre 30 giorni`,
-        color: STATUS_COLOR.da_pulire,
-        onClick: () => {
-          setStatusFilter(new Set(["disponibile"]));
-          setCategoryFilter("Tutte");
-          setIssueFilter("stale");
-          goToList();
-        },
-      },
-      incompleteCount > 0 && {
-        text: `${incompleteCount} dispositivi con marca o modello mancanti`,
-        color: STATUS_COLOR.da_verificare,
-        onClick: () => {
-          setStatusFilter(new Set(STATUS_OPTIONS.map((o) => o.key)));
-          setCategoryFilter("Tutte");
-          setIssueFilter("incomplete");
-          goToList();
-        },
-      },
-    ].filter(Boolean) as { text: string; color: string; onClick: () => void }[];
-  }, [activeDevices, stats]);
+  const avvisi = useMemo(
+    () =>
+      AVVISI.map((key) => ({ key, n: attivi.filter((d) => haAvviso(d, key, oggi)).length })).filter((a) => a.n > 0),
+    [attivi, oggi]
+  );
 
-  const visibleDevices = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return devices.filter((d) => {
-      if (!showArchived && d.archiviato) return false;
-      if (categoryFilter !== "Tutte" && d.categoria !== categoryFilter) return false;
-      if (!statusFilter.has(d.stato)) return false;
-      // Stessa regola del conteggio in "Attenzione" (?? Infinity, mai
-      // sanificato = caso peggiore): con `?? 0` il filtro escludeva proprio i
-      // dispositivi senza data che l'avviso aveva contato, e "Vedi →"
-      // rispondeva "Nessun dispositivo".
-      if (issueFilter === "stale" && !(d.stato === "disponibile" && (daysSince(d.sanificazione) ?? Infinity) > 30))
-        return false;
-      if (issueFilter === "incomplete" && d.marca && d.modello) return false;
-      if (issueFilter === "overdue" && !(d.stato === "noleggiato" && d.alPrevisto != null && (daysUntil(d.alPrevisto) ?? 1) < 0))
-        return false;
-      if (issueFilter === "duesoon") {
-        const days = d.stato === "noleggiato" ? daysUntil(d.alPrevisto) : null;
-        if (days == null || days < 0 || days > 7) return false;
-      }
-      if (issueFilter === "longrental" && !(d.stato === "noleggiato" && (daysSince(d.dal) ?? 0) > LONG_RENTAL_DAYS))
-        return false;
-      if (q) {
-        const hay = [d.codice, d.marca, d.modello, d.cliente, d.telefono, d.contratto, d.larghezza, d.sottocategoria]
-          .filter((v) => v != null && v !== "")
-          .join(" ")
-          .toLowerCase();
-        if (!matchesQuery(hay, q)) return false;
-      }
-      return true;
-    });
-  }, [devices, categoryFilter, statusFilter, issueFilter, query, showArchived]);
+  const visibili = useMemo(() => filtraDispositivi(devices, filtri, oggi), [devices, filtri, oggi]);
+  const archiviatiTrovati = useMemo(
+    () =>
+      visibili.length === 0 && filtri.q.trim() && !filtri.archiviati
+        ? filtraDispositivi(devices, { ...FILTRI_VUOTI, q: filtri.q, archiviati: true }, oggi).filter((d) => d.archiviato)
+            .length
+        : 0,
+    [devices, filtri, oggi, visibili.length]
+  );
 
-  function toggleStatusFilter(key: DeviceStatus) {
-    setIssueFilter(null);
-    setStatusFilter((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  const filtrato = Boolean(filtri.q.trim() || filtri.stati.length || filtri.categoria || filtri.avviso);
+
+  function cambia(patch: Partial<Filtri>) {
+    setFiltri((f) => ({ ...f, ...patch }));
   }
 
-  function openNew() {
-    setDetail({ device: EMPTY_FORM, isNew: true });
+  function azzera() {
+    setFiltri((f) => ({ ...FILTRI_VUOTI, ordine: f.ordine, inverso: f.inverso }));
+  }
+
+  /** Dopo un filtro scelto in alto, porta in vista l'elenco se è rimasto
+   * sotto: altrimenti sul telefono sembrava che il tocco non facesse nulla. */
+  function vaiAllElenco() {
+    const el = elencoRef.current;
+    if (!el || el.getBoundingClientRect().top < window.innerHeight * 0.55) return;
+    const fermo = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ behavior: fermo ? "auto" : "smooth", block: "start" });
+  }
+
+  function scegliTessera(key: string) {
+    const solo = filtri.stati.length === 1 && filtri.stati[0] === key;
+    cambia({ stati: key === TUTTI || solo ? [] : [key as DeviceStatus], avviso: null });
+    vaiAllElenco();
+  }
+
+  function scegliAvviso(key: Avviso) {
+    if (filtri.avviso === key) return cambia({ avviso: null });
+    // Gli altri filtri si tolgono: l'elenco deve mostrare tutti e soli gli
+    // ausili contati nell'avviso.
+    setFiltri((f) => ({
+      ...FILTRI_VUOTI,
+      avviso: key,
+      ordine: key === "scaduti" || key === "in-scadenza" || key === "lunghi" ? "rientro" : f.ordine,
+    }));
+    vaiAllElenco();
+  }
+
+  function scambiaStato(key: DeviceStatus) {
+    const stati = filtri.stati.includes(key) ? filtri.stati.filter((s) => s !== key) : [...filtri.stati, key];
+    cambia({ stati, avviso: null });
+  }
+
+  function ordinaPer(ordine: Ordine) {
+    setFiltri((f) => ({ ...f, ordine, inverso: f.ordine === ordine ? !f.inverso : false }));
+  }
+
+  function apri(scheda: SchedaAperta) {
+    setDetail(scheda);
     setDetailKey((k) => k + 1);
   }
 
-  function openExisting(d: Device) {
-    setDetail({ device: d, isNew: false });
-    setDetailKey((k) => k + 1);
-  }
-
-  function openDuplicate(d: Device) {
-    setDetail({
+  function duplica(d: Device) {
+    apri({
       device: {
-        ...EMPTY_FORM,
+        ...NUOVA_SCHEDA,
         categoria: d.categoria,
         sottocategoria: d.sottocategoria,
         marca: d.marca,
         modello: d.modello,
         larghezza: d.larghezza,
+        prezzoAcquisto: d.prezzoAcquisto,
+        prezzoVendita: d.prezzoVendita,
       },
       isNew: true,
+      duplicatoDa: d.codice,
     });
-    setDetailKey((k) => k + 1);
   }
 
-  async function quickReturn(e: React.MouseEvent, d: Device) {
-    e.stopPropagation();
-    if (!(await confirmAction({ title: `Segnare ${d.codice} come restituito?`, description: "L'ausilio passerà in “Da sanificare” e resterà nello storico.", confirmLabel: "Segna restituito" }))) return;
-    setSaving(true);
+  async function azioneRapida(d: Device, tipo: AzioneRapida) {
+    if (inCorso) return;
+    const { conferma, fatto } = AZIONI[tipo];
+    if (conferma && !(await confirmAction({ ...conferma, title: conferma.title(d.codice) }))) return;
+    setInCorso(d.codice);
+    setErrore(null);
     try {
-      const res = await fetch(`/api/dispositivi/${encodeURIComponent(d.codice)}/eventi`, {
+      const res = await fetch(`/api/dispositivi/${encodeURIComponent(d.codice)}/eventi?foto=no`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tipo: "restituzione" }),
+        body: JSON.stringify({ tipo }),
       });
       const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Operazione non riuscita");
-      setDevices(body.devices);
-      showToast(`${d.codice} segnato come restituito`);
+      if (!res.ok) {
+        // Lo stato può essere cambiato altrove o proprio adesso: si mostra quello vero.
+        if (res.status === 409 || res.status >= 500) void refreshDevices();
+        throw new Error(body.error || "Operazione non riuscita");
+      }
+      applicaModifica(body.devices);
+      showToast(`${d.codice} ${fatto}`);
       // Il ritorno svuota cliente/telefono/contratto sul dispositivo: usiamo
       // "d" (lo stato di prima) per il verbale di restituzione, non la
       // versione aggiornata appena arrivata dall'API.
-      setDocPrompt({ device: d, tipo: "restituzione" });
+      if (tipo === "restituzione") setDocPrompt({ device: d, tipo });
     } catch (err) {
-      showToast(networkErrorMessage(err));
+      // Un riquadro che resta, non un toast: un errore sparito dopo due
+      // secondi passa per un'operazione riuscita.
+      setErrore(`${d.codice}: ${networkErrorMessage(err)}`);
     } finally {
-      setSaving(false);
+      setInCorso(null);
     }
   }
 
-  async function quickSanitize(e: React.MouseEvent, codice: string) {
-    e.stopPropagation();
-    setSaving(true);
-    try {
-      const res = await fetch(`/api/dispositivi/${encodeURIComponent(codice)}/eventi`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tipo: "sanificazione" }),
-      });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Operazione non riuscita");
-      setDevices(body.devices);
-      showToast(`${codice} segnato come sanificato`);
-    } catch (err) {
-      showToast(networkErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  }
+  const intestazione = (ordine: Ordine, label: string) => (
+    <th aria-sort={filtri.ordine === ordine ? (filtri.inverso ? "descending" : "ascending") : undefined}>
+      <button type="button" className="mag-ordina" onClick={() => ordinaPer(ordine)}>
+        {label}
+        <span aria-hidden="true">{filtri.ordine === ordine ? (filtri.inverso ? "↓" : "↑") : "↕"}</span>
+      </button>
+    </th>
+  );
 
-  async function quickVerify(e: React.MouseEvent, codice: string) {
-    e.stopPropagation();
-    if (!(await confirmAction({ title: `Confermi di aver controllato ${codice}?`, description: "Il dispositivo verrà segnato come disponibile.", confirmLabel: "Segna disponibile" }))) return;
-    setSaving(true);
-    try {
-      const res = await fetch(`/api/dispositivi/${encodeURIComponent(codice)}/eventi`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tipo: "verifica" }),
-      });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Operazione non riuscita");
-      setDevices(body.devices);
-      showToast(`${codice} verificato e segnato disponibile`);
-    } catch (err) {
-      showToast(networkErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function quickRent(e: React.MouseEvent, d: Device) {
-    e.stopPropagation();
-    setDetail({ device: d, isNew: false, autoRent: true });
-    setDetailKey((k) => k + 1);
-  }
+  const schedaViva = detail && !detail.isNew ? devices.find((d) => d.codice === detail.device.codice) : undefined;
 
   return (
-    <div className="wrap wide">
+    <div className="wrap wide mag">
       <header className="page-header with-action">
         <div className="page-header-text">
           <h1>Magazzino</h1>
           <p className="sub">
-            {activeDevices.length} unità in magazzino
-            {archivedCount > 0 ? ` (+ ${archivedCount} archiviate)` : ""}
-            <button type="button" className="refresh-hint" onClick={refreshDevices}>
-              {lastRefresh
-                ? `· aggiornato alle ${lastRefresh.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })} · aggiorna`
-                : "· aggiorna"}
+            {attivi.length === 1 ? "1 ausilio" : `${attivi.length} ausili`}
+            {archiviati > 0 ? ` · ${archiviati} ${archiviati === 1 ? "archiviato" : "archiviati"}` : ""}
+            <button
+              type="button"
+              className={`refresh-hint ${aggiornamento.stato === "fallito" ? "mag-fallito" : ""}`}
+              onClick={() => refreshDevices()}
+              disabled={aggiornamento.stato === "in-corso"}
+            >
+              {aggiornamento.stato === "in-corso"
+                ? "· aggiornamento…"
+                : aggiornamento.stato === "fallito"
+                  ? "· aggiornamento non riuscito, riprova"
+                  : aggiornamento.ora
+                    ? `· aggiornato alle ${aggiornamento.ora.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}`
+                    : "· aggiorna"}
             </button>
           </p>
         </div>
-        <button className="btn primary" type="button" onClick={openNew}>
-          + Aggiungi dispositivo
-        </button>
+        <div className="mag-testata-azioni">
+          <button className="btn" type="button" aria-expanded={mostraStats} onClick={() => setMostraStats((v) => !v)}>
+            Statistiche
+          </button>
+          <button className="btn primary" type="button" onClick={() => apri({ device: NUOVA_SCHEDA, isNew: true })}>
+            + Aggiungi ausilio
+          </button>
+        </div>
       </header>
+
+      {mostraStats ? <DeviceYearlyStats devices={devices} /> : null}
 
       <StatTiles
         tiles={[
           {
-            key: "__all__",
+            key: TUTTI,
             label: "Totale",
-            value: activeDevices.length,
+            value: attivi.length,
             color: "var(--accent)",
-            active: statusFilter.size === STATUS_OPTIONS.length && issueFilter === null,
+            active: filtri.stati.length === 0 && filtri.avviso === null,
           },
           ...STATUS_OPTIONS.map((o) => ({
             key: o.key,
             label: o.label,
-            value: stats[o.key],
+            value: perStato[o.key],
             color: STATUS_COLOR[o.key],
-            active: issueFilter === null && statusFilter.size === 1 && statusFilter.has(o.key),
+            active: filtri.stati.includes(o.key),
           })),
         ]}
-        onSelect={(key) => {
-          setIssueFilter(null);
-          if (key === "__all__") setStatusFilter(new Set(STATUS_OPTIONS.map((o) => o.key)));
-          else setStatusFilter(new Set([key as DeviceStatus]));
-        }}
+        onSelect={scegliTessera}
       />
 
-      <div className="panel">
-        <h2>Attenzione</h2>
-        {alerts.length === 0 ? (
-          <p className="hint" style={{ margin: 0, color: "var(--ok-fg)" }}>
-            Tutto sotto controllo: nessuna criticità da segnalare.
-          </p>
-        ) : (
-          <div className="attention-list">
-            {alerts.map((a, i) => (
-              <div
-                key={i}
-                className="attention-item clickable"
-                style={{ background: "var(--accent-bg)" }}
-                onClick={a.onClick}
-              >
-                <span className="attention-dot" style={{ background: a.color }} />
-                <span className="attention-text">{a.text}</span>
-                <button
-                  className="attention-link"
-                  style={{ color: a.color }}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    a.onClick();
-                  }}
-                >
-                  Vedi →
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <DeviceYearlyStats devices={devices} />
-
-      <div className="panel" id="device-list">
-        <input
-          className="searchbox"
-          style={{ marginBottom: 14 }}
-          placeholder="Cerca per cliente, codice, marca, modello, telefono…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <div className="top-nav" style={{ marginBottom: 12 }}>
-          <h2 style={{ margin: 0 }}>Tutti i dispositivi</h2>
-          <div className="field" style={{ minWidth: 200, margin: 0 }}>
-            <select
-              value={categoryFilter}
-              onChange={(e) => {
-                setIssueFilter(null);
-                setCategoryFilter(e.target.value);
-              }}
+      {avvisi.length > 0 ? (
+        <section className="mag-avvisi" aria-label="Da controllare">
+          <span className="mag-avvisi-titolo">Da controllare</span>
+          {avvisi.map((a) => (
+            <button
+              key={a.key}
+              type="button"
+              className="mag-avviso"
+              aria-pressed={filtri.avviso === a.key}
+              style={{ "--mag-colore": COLORE_AVVISO[a.key] } as React.CSSProperties}
+              onClick={() => scegliAvviso(a.key)}
             >
-              <option value="Tutte">Tutte le categorie</option>
-              {categories.map((c) => (
+              <b>{a.n}</b> {testoAvviso(a.key, a.n)}
+            </button>
+          ))}
+        </section>
+      ) : null}
+
+      {errore ? (
+        <div className="banner error mag-errore" role="alert">
+          <span>{errore}</span>
+          <button type="button" className="btn" onClick={() => setErrore(null)}>
+            Ho capito
+          </button>
+        </div>
+      ) : null}
+
+      <section className="panel mag-elenco" ref={elencoRef} aria-label="Elenco degli ausili">
+        <div className="mag-strumenti">
+          <input
+            className="searchbox mag-cerca"
+            type="search"
+            aria-label="Cerca nel magazzino"
+            placeholder="Cerca codice, modello, cliente, telefono…"
+            value={filtri.q}
+            onChange={(e) => cambia({ q: e.target.value })}
+          />
+          <label className="mag-select">
+            <span>Categoria</span>
+            <select value={filtri.categoria ?? ""} onChange={(e) => cambia({ categoria: e.target.value || null })}>
+              <option value="">Tutte</option>
+              {categorieFiltro.map(([c, n]) => (
                 <option key={c} value={c}>
-                  {c}
+                  {c} ({n})
                 </option>
               ))}
             </select>
-          </div>
+          </label>
+          <label className="mag-select">
+            <span>Ordina per</span>
+            <select value={filtri.ordine} onChange={(e) => cambia({ ordine: e.target.value as Ordine, inverso: false })}>
+              {ORDINI.map((o) => (
+                <option key={o.key} value={o.key}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
-        <div className="chips" style={{ marginBottom: 16 }}>
+
+        <div className="chips mag-stati" role="group" aria-label="Filtra per stato">
           {STATUS_OPTIONS.map((o) => (
             <button
               key={o.key}
-              className={`chip ${statusFilter.has(o.key) ? "active" : ""}`}
+              className={`chip ${filtri.stati.includes(o.key) ? "active" : ""}`}
               type="button"
-              onClick={() => toggleStatusFilter(o.key)}
+              aria-pressed={filtri.stati.includes(o.key)}
+              onClick={() => scambiaStato(o.key)}
             >
               {o.label}
             </button>
           ))}
-          {archivedCount > 0 ? (
+          {archiviati > 0 ? (
             <button
-              className={`chip ${showArchived ? "active" : ""}`}
+              className={`chip ${filtri.archiviati ? "active" : ""}`}
               type="button"
-              onClick={() => setShowArchived((v) => !v)}
+              aria-pressed={filtri.archiviati}
+              onClick={() => cambia({ archiviati: !filtri.archiviati })}
             >
-              {showArchived ? "Nascondi archiviati" : `Mostra archiviati (${archivedCount})`}
+              Anche archiviati ({archiviati})
             </button>
           ) : null}
         </div>
-        <p className="hint" style={{ marginBottom: 10 }}>
-          Clicca su un dispositivo per vedere i dettagli, le note, lo storico e cambiarne lo stato.
-          <span className="mobile-scroll-hint"> Scorri la tabella lateralmente per vedere tutte le colonne.</span>
-        </p>
-        {/* Legenda delle icone-azione della colonna a destra: fissa sopra la
-            tabella (non scorre via con lo scroll laterale). */}
-        <div className="action-legend">
-          <span className="legend-label">Legenda delle icone:</span>
-          <span className="legend-item">
-            <span className="legend-swatch"><IconNoleggio /></span> Noleggia
+
+        <p className="mag-conteggio" role="status">
+          <span>
+            <b>{visibili.length}</b> {visibili.length === 1 ? "ausilio" : "ausili"}
+            {filtri.avviso ? ` · ${testoAvviso(filtri.avviso, visibili.length)}` : ""}
           </span>
-          <span className="legend-item">
-            <span className="legend-swatch"><IconRestituzione /></span> Segna restituito
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch"><IconSanificato /></span> Segna sanificato
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch"><IconVerificato /></span> Verifica e rendi disponibile
-          </span>
-        </div>
-        <div className="admin-table-wrap">
-        <table className="admin-table">
-          <thead>
-            <tr>
-              <th></th>
-              <th className="sticky-col sticky-left">Codice</th>
-              <th>Categoria</th>
-              <th>Tipo</th>
-              <th>Marca / modello</th>
-              <th>Largh.</th>
-              <th>Stato</th>
-              <th>Cliente</th>
-              <th>Dal</th>
-              <th className="sticky-col sticky-right">Azione</th>
-            </tr>
-          </thead>
-          <tbody>
-            {visibleDevices.map((d) => (
-              <tr
-                key={d.codice}
-                className="clickable-row"
-                onClick={() => {
-                  // Con un'azione rapida in corso (restituzione/sanificazione),
-                  // aprire un'altra riga sovrapporrebbe due modali e, se la
-                  // riga aperta è la stessa appena aggiornata dal server,
-                  // rischierebbe di ripetere l'azione su dati già superati.
-                  if (!saving) openExisting(d);
-                }}
-              >
-                <td>
-                  {d.foto ? (
-                    // Le foto sono data URI già compresse nel foglio: il loader remoto di
-                    // next/image non può ottimizzarle ulteriormente. Manteniamo quindi un
-                    // <img> nativo, ma ritardiamo decoding e caricamento fuori viewport.
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img className="photo-thumb" src={d.foto} alt="" loading="lazy" decoding="async" />
-                  ) : null}
-                </td>
-                <td className="sticky-col sticky-left">{d.codice}</td>
-                <td>{d.categoria}</td>
-                <td>{d.sottocategoria ?? "—"}</td>
-                <td>
-                  {d.marca} {d.modello}
-                </td>
-                <td>{d.larghezza ?? "—"}</td>
-                <td>
-                  {d.archiviato ? (
-                    <span className="pill archiviato">{ARCHIVE_LABEL[d.archiviato]}</span>
-                  ) : (
-                    <span className={`pill ${d.stato}`}>{STATUS_LABEL[d.stato]}</span>
-                  )}
-                </td>
-                <td>{d.cliente ?? "—"}</td>
-                <td>
-                  {d.stato === "noleggiato" && d.dal ? (
-                    <>
-                      {fmtDate(d.dal)}
-                      {(daysSince(d.dal) ?? 0) > LONG_RENTAL_DAYS ? (
-                        <span
-                          style={{
-                            display: "block",
-                            fontSize: 11,
-                            fontWeight: 700,
-                            color: STATUS_COLOR.guasto,
-                          }}
-                        >
-                          {daysSince(d.dal)} giorni
-                        </span>
-                      ) : null}
-                    </>
-                  ) : (
-                    "—"
-                  )}
-                </td>
-                <td className="action-cell sticky-col sticky-right">
-                  {!d.archiviato && d.stato === "disponibile" ? (
-                    <button
-                      className="btn primary icon-only"
-                      type="button"
-                      title="Noleggia"
-                      aria-label="Noleggia"
-                      onClick={(e) => quickRent(e, d)}
-                    >
-                      <IconNoleggio />
-                    </button>
-                  ) : null}
-                  {!d.archiviato && d.stato === "noleggiato" ? (
-                    <button
-                      className="btn primary icon-only"
-                      type="button"
-                      title="Segna restituito"
-                      aria-label="Segna restituito"
-                      onClick={(e) => quickReturn(e, d)}
-                      disabled={saving}
-                    >
-                      <IconRestituzione />
-                    </button>
-                  ) : null}
-                  {!d.archiviato && d.stato === "da_pulire" ? (
-                    <button
-                      className="btn primary icon-only"
-                      type="button"
-                      title="Segna sanificato"
-                      aria-label="Segna sanificato"
-                      onClick={(e) => quickSanitize(e, d.codice)}
-                      disabled={saving}
-                    >
-                      <IconSanificato />
-                    </button>
-                  ) : null}
-                  {!d.archiviato && d.stato === "da_verificare" ? (
-                    <button
-                      className="btn primary icon-only"
-                      type="button"
-                      title="Verificato: segna disponibile"
-                      aria-label={`Segna ${d.codice} come verificato e disponibile`}
-                      onClick={(e) => quickVerify(e, d.codice)}
-                      disabled={saving}
-                    >
-                      <IconVerificato />
-                    </button>
-                  ) : null}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        </div>
-        {visibleDevices.length === 0 ? (
-          <div className="hint" style={{ padding: "20px 0", textAlign: "center" }}>
-            Nessun dispositivo corrisponde ai filtri attivi.{" "}
-            <button
-              className="btn"
-              type="button"
-              onClick={() => {
-                setIssueFilter(null);
-                setCategoryFilter("Tutte");
-                setStatusFilter(new Set(STATUS_OPTIONS.map((o) => o.key)));
-                setQuery("");
-              }}
-            >
+          {filtrato ? (
+            <button type="button" className="mag-azzera" onClick={azzera}>
               Azzera filtri
             </button>
+          ) : null}
+        </p>
+
+        {visibili.length > 0 ? (
+          <table className="mag-tabella">
+            <thead>
+              <tr>
+                <th>
+                  <span className="mag-nascosto">Foto</span>
+                </th>
+                {intestazione("codice", "Codice")}
+                {intestazione("modello", "Ausilio")}
+                {intestazione("stato", "Stato")}
+                {intestazione("cliente", "Cliente o nota")}
+                <th>
+                  <span className="mag-nascosto">Azione</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibili.map((d) => {
+                const foto = fotoSicura(d.foto);
+                const nome = [d.marca, d.modello].filter(Boolean).join(" ");
+                const noleggiato = d.stato === "noleggiato" && !d.archiviato;
+                return (
+                  <tr key={d.codice} className={d.archiviato ? "archiviato" : undefined} onClick={() => apri({ device: d, isNew: false })}>
+                    <td className="mag-c-foto">
+                      {foto && idratato ? (
+                        // Le foto sono data URI già compresse nel foglio: il loader remoto di
+                        // next/image non può ottimizzarle ulteriormente.
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={foto} alt="" loading="lazy" decoding="async" />
+                      ) : null}
+                    </td>
+                    <td className="mag-c-codice">
+                      <button
+                        type="button"
+                        aria-label={`Apri la scheda ${d.codice}${nome ? `, ${nome}` : ""}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          apri({ device: d, isNew: false });
+                        }}
+                      >
+                        {d.codice}
+                      </button>
+                    </td>
+                    <td className="mag-c-ausilio">
+                      <b>{nome || "Marca e modello da completare"}</b>
+                      <span>
+                        {[d.categoria, d.sottocategoria, d.larghezza != null ? `seduta ${String(d.larghezza).replace(".", ",")} cm` : null]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </td>
+                    <td className="mag-c-stato">
+                      {d.archiviato ? (
+                        <span className="pill archiviato">{ARCHIVE_LABEL[d.archiviato]}</span>
+                      ) : (
+                        <span className={`pill ${d.stato}`}>{STATUS_LABEL[d.stato]}</span>
+                      )}
+                    </td>
+                    <td className="mag-c-info">
+                      {noleggiato ? (
+                        <>
+                          <b>{d.cliente ?? "Cliente non indicato"}</b>
+                          <span>
+                            {d.dal ? `dal ${fmtDate(d.dal)} · ` : ""}
+                            <Rientro device={d} oggi={oggi} />
+                          </span>
+                        </>
+                      ) : d.archiviato ? (
+                        <span>{d.dataArchiviazione ? `dal ${fmtDate(d.dataArchiviazione)}` : ""}</span>
+                      ) : d.nota ? (
+                        <span className="mag-nota" title={d.nota}>
+                          {d.nota}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="mag-c-azione">
+                      <PulsanteAzione
+                        device={d}
+                        inCorso={inCorso}
+                        onNoleggia={() => apri({ device: d, isNew: false, autoRent: true })}
+                        onAzione={(tipo) => azioneRapida(d, tipo)}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        ) : (
+          <div className="empty">
+            {attivi.length === 0 && !filtrato ? (
+              <>
+                <b>Il magazzino è vuoto</b>
+                Aggiungi il primo ausilio per iniziare a noleggiarlo.
+              </>
+            ) : (
+              <>
+                <b>Nessun ausilio trovato</b>
+                {archiviatiTrovati > 0
+                  ? `${archiviatiTrovati === 1 ? "Ce n'è uno archiviato" : `Ce ne sono ${archiviatiTrovati} archiviati`} che corrisponde alla ricerca.`
+                  : filtrato
+                    ? "Prova a togliere qualche filtro o a scrivere solo una parte del codice o del nome."
+                    : "Tutti gli ausili sono archiviati."}
+                <span className="mag-vuoto-azioni">
+                  {archiviatiTrovati > 0 ? (
+                    <button
+                      className="btn primary"
+                      type="button"
+                      onClick={() => setFiltri((f) => ({ ...FILTRI_VUOTI, q: f.q, archiviati: true }))}
+                    >
+                      Mostra archiviati
+                    </button>
+                  ) : null}
+                  {filtrato ? (
+                    <button className="btn" type="button" onClick={azzera}>
+                      Azzera filtri
+                    </button>
+                  ) : null}
+                </span>
+              </>
+            )}
           </div>
-        ) : null}
-      </div>
+        )}
+      </section>
 
       {detail ? (
         <DeviceDetailModal
           key={detailKey}
-          device={detail.device}
+          device={schedaViva ?? detail.device}
           isNew={detail.isNew}
           autoRent={detail.autoRent}
           categories={categories}
@@ -715,23 +733,32 @@ export function AdminDevicesClient({ initialDevices, categories, tariffe, client
           marche={marche}
           tariffe={tariffe}
           clienti={clienti}
-          existingCodici={devices.map((d) => d.codice)}
+          suggerisciCodice={(categoria) => prossimoCodice(devices, categoria, detail.duplicatoDa)}
           onClose={() => setDetail(null)}
-          onSaved={(updated) => setDevices(updated)}
-          onDeleted={(updated) => {
-            setDevices(updated);
+          onUpdated={applicaModifica}
+          onConflict={() => void refreshDevices()}
+          onCreated={(updated, creato, avviso) => {
+            applicaModifica(updated);
             setDetail(null);
-            showToast("Dispositivo eliminato");
+            showToast(`${creato.codice} aggiunto al magazzino`);
+            if (avviso) setErrore(`${creato.codice} è stato aggiunto, ma la foto no: ${avviso}`);
           }}
-          onDuplicate={openDuplicate}
+          onCreatedAndDuplicate={(updated, creato, avviso) => {
+            applicaModifica(updated);
+            showToast(`${creato.codice} aggiunto: compila il prossimo`);
+            if (avviso) setErrore(`${creato.codice} è stato aggiunto, ma la foto no: ${avviso}`);
+            duplica(creato);
+          }}
+          onDeleted={(updated, codice) => {
+            applicaModifica(updated);
+            setDetail(null);
+            showToast(`${codice} eliminato`);
+          }}
+          onDuplicate={duplica}
         />
       ) : null}
       {docPrompt ? (
-        <DocumentPanel
-          device={docPrompt.device}
-          forcedTipo={docPrompt.tipo}
-          onClose={() => setDocPrompt(null)}
-        />
+        <DocumentPanel device={docPrompt.device} forcedTipo={docPrompt.tipo} onClose={() => setDocPrompt(null)} />
       ) : null}
       <Toast message={toast} />
     </div>

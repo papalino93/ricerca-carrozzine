@@ -1,0 +1,268 @@
+/* Accesso, verifica in due passaggi e recupero password. Completa le classi
+   .login-* di globals.css, di cui riusa colori e misure. */
+
+/* Le pagine di recupero hanno la sola scheda, senza il testo di benvenuto
+   accanto: su desktop restava incollata al bordo sinistro. */
+.accesso-solo {
+  margin: 0 auto;
+}
+
+.login-page h1 {
+  text-wrap: balance;
+}
+
+.login-form .banner,
+.login-card > .banner {
+  line-height: 1.45;
+}
+
+/* Sotto i 16px Safari su iPhone ingrandisce la pagina appena si tocca il
+   campo, e poi resta ingrandita. */
+@media (pointer: coarse) {
+  .login-page .field input,
+  .accesso-2fa .field input {
+    font-size: 16px;
+  }
+}
+
+.login-page .field input,
+.accesso-2fa .field input {
+  min-height: 46px;
+}
+
+.accesso-password {
+  position: relative;
+}
+
+.accesso-password input {
+  padding-right: 92px !important;
+}
+
+.accesso-password-toggle {
+  position: absolute;
+  inset: 1px 1px 1px auto;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--accent);
+  font: 600 13px var(--sans);
+  cursor: pointer;
+}
+
+.accesso-password-toggle:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.accesso-password-toggle:focus-visible,
+.accesso-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.accesso-caps {
+  margin: 6px 0 0;
+  color: var(--clean-fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.banner.accesso-notice {
+  background: var(--rent-bg);
+  color: var(--rent-fg);
+  border: 1px solid var(--rent-line);
+}
+
+.accesso-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 0 0 16px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.accesso-account .login-step-back {
+  min-height: 32px;
+}
+
+.accesso-remember {
+  align-items: flex-start;
+  padding: 12px 14px;
+  background: var(--accent-bg);
+  border-radius: 12px;
+  color: var(--ink);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.accesso-remember input {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.accesso-remember small {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+}
+
+.field input.accesso-code {
+  padding: 12px;
+  font-family: var(--mono);
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+}
+
+.field input.accesso-code::placeholder {
+  color: var(--ink-soft);
+  opacity: 0.35;
+}
+
+.accesso-link {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: 600 14px var(--sans);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.accesso-note {
+  margin: 14px 0 0;
+  line-height: 1.5;
+}
+
+.accesso-secondary {
+  margin-top: 10px;
+}
+
+.accesso-button-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.accesso-sent {
+  margin-bottom: 0;
+}
+
+/* L'invito a installare l'app è fisso in fondo allo schermo del telefono:
+   senza questo spazio copriva il pulsante e il link di recupero. */
+@media (max-width: 720px) {
+  .login-page:has(~ .install-banner) {
+    padding-bottom: 150px;
+  }
+}
+
+/* Telefoni bassi, o tastiera aperta: prima i campi, poi il marchio. */
+@media (max-width: 480px) {
+  .login-page .login-brand {
+    margin-bottom: 20px;
+  }
+
+  .login-page .login-brand img {
+    width: 180px;
+  }
+}
+
+/* ---------- Impostazioni > Sicurezza ---------- */
+.accesso-2fa-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.accesso-2fa-title h2 {
+  margin: 0;
+}
+
+.accesso-2fa h3 {
+  margin: 0 0 6px;
+  font-family: var(--heading);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.accesso-2fa-text {
+  max-width: 64ch;
+  margin: 0 0 16px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.accesso-2fa-form {
+  max-width: 420px;
+}
+
+.accesso-2fa-steps {
+  display: grid;
+  gap: 26px;
+  margin: 0;
+  padding-left: 22px;
+  list-style: decimal;
+}
+
+.accesso-2fa-steps > li::marker {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.accesso-2fa-qr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+}
+
+.accesso-2fa-qr img {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.accesso-2fa-qr > div {
+  flex: 1 1 220px;
+  max-width: 340px;
+}
+
+.accesso-2fa-secret {
+  display: block;
+  margin: 8px 0 12px;
+  font-family: var(--mono);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+/* Ha senso solo dove l'app authenticator è sullo stesso dispositivo. */
+.accesso-2fa-open-app {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .accesso-2fa-open-app {
+    display: inline-flex;
+    align-items: center;
+    margin-bottom: 14px;
+    text-decoration: none;
+  }
+}
+
+.accesso-2fa-codes {
+  max-width: 420px;
+  font-size: 16px;
+}

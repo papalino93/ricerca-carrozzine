@@ -1,0 +1,182 @@
+/* Schermate di servizio: errore, pagina non trovata, attesa della home,
+   sessione scaduta. */
+
+.schermata {
+  max-width: 560px;
+  margin: 8vh auto 0;
+  padding: 34px 30px;
+  text-align: center;
+}
+
+.schermata-icona {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 16px;
+  border-radius: 50%;
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+}
+
+.schermata-icona.problema {
+  background: var(--clean-bg);
+  color: var(--clean-fg);
+}
+
+.schermata-icona svg {
+  width: 28px;
+  height: 28px;
+}
+
+.schermata h1 {
+  font-size: 23px;
+}
+
+.schermata-testo {
+  max-width: 420px;
+  margin: 10px auto 0;
+  color: var(--ink-soft);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.schermata-azioni {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.schermata-azioni .btn {
+  text-decoration: none;
+}
+
+.schermata-codice {
+  margin: 22px 0 0;
+  color: var(--ink-soft);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+/* ---------- Attesa della home ---------- */
+.attesa-home-testata {
+  height: 74px;
+  margin-bottom: 18px;
+  border-radius: 20px;
+  background: var(--header-dark);
+}
+
+.attesa-home-riquadri {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.attesa-home-riquadri .skel-bar {
+  height: 170px;
+  border-radius: 20px;
+}
+
+.attesa-home-elenco {
+  height: 260px;
+  margin-top: 18px;
+  border-radius: 20px;
+}
+
+@media (max-width: 1180px) {
+  .attesa-home-riquadri {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .schermata {
+    margin-top: 4vh;
+    padding: 28px 20px;
+  }
+
+  .schermata-azioni .btn {
+    width: 100%;
+  }
+
+  .attesa-home-testata {
+    height: 190px;
+  }
+
+  .attesa-home-riquadri {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .attesa-home-riquadri .skel-bar {
+    height: 110px;
+  }
+}
+
+/* ---------- Sessione scaduta ---------- */
+/* Sopra ai dialoghi (z-index 50-100), perché spesso scade proprio mentre se
+   ne sta compilando uno; in alto, per non coprire i pulsanti di salvataggio
+   né le notifiche in basso. */
+.sessione-scaduta {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  z-index: 600;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  width: min(680px, calc(100vw - 24px));
+  padding: 16px 18px;
+  transform: translateX(-50%);
+  border: 1px solid var(--clean-line);
+  border-radius: 16px;
+  background: var(--surface-elevated);
+  box-shadow: 0 18px 44px rgba(10, 28, 14, 0.28);
+}
+
+.sessione-scaduta.ok {
+  border-color: var(--ok-line);
+}
+
+.sessione-scaduta div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.sessione-scaduta strong {
+  display: block;
+  font-family: var(--heading);
+  font-size: 15px;
+}
+
+.sessione-scaduta p {
+  margin: 3px 0 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.sessione-scaduta-azioni {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.sessione-scaduta-azioni .btn {
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+@media (max-width: 620px) {
+  .sessione-scaduta {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .sessione-scaduta-azioni .btn {
+    flex: 1;
+    text-align: center;
+  }
+}

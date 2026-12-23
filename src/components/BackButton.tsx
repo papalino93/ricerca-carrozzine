@@ -11,8 +11,18 @@ import { useRouter } from "next/navigation";
 export function BackButton() {
   const router = useRouter();
 
+  function goBack() {
+    // Pagina aperta direttamente (link ricevuto, nuova scheda, app
+    // installata): dietro non c'è nulla del gestionale, e "Indietro" non
+    // faceva niente o portava fuori dal sito. In quel caso si va alla home.
+    const nav = (window as unknown as { navigation?: { canGoBack?: boolean } }).navigation;
+    const canGoBack = nav?.canGoBack ?? window.history.length > 1;
+    if (canGoBack) router.back();
+    else router.push("/");
+  }
+
   return (
-    <button type="button" className="btn front-bar-back" onClick={() => router.back()}>
+    <button type="button" className="btn front-bar-back" onClick={goBack}>
       <svg
         viewBox="0 0 24 24"
         fill="none"
@@ -24,7 +34,7 @@ export function BackButton() {
       >
         <path d="M15 5 8 12l7 7" />
       </svg>
-      Indietro
+      <span className="front-bar-label">Indietro</span>
     </button>
   );
 }

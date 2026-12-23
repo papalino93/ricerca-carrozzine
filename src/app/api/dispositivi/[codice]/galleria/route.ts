@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
 import { registraAttivita } from "@/lib/attivita";
 import { addDevicePhoto, listDevicePhotos, removeDevicePhoto } from "@/lib/photos";
-import { imageToDataUri } from "@/lib/image-to-data-uri";
+import { DeviceError, deviceExists } from "@/lib/devices";
+import { imageToDataUri, verificaFoto } from "@/lib/image-to-data-uri";
+import { leggiFotoCaricata, rispostaErrore } from "../../_risposte";
 
 export const runtime = "nodejs";
 
@@ -20,7 +22,7 @@ export async function GET(
     const photos = await listDevicePhotos(codice);
     return NextResponse.json({ photos });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    return rispostaErrore(err);
   }
 }
 
@@ -34,17 +36,16 @@ export async function POST(
   try {
     const { codice } = await params;
     const form = await req.formData();
-    const file = form.get("file");
     const tipo = form.get("tipo");
-
-    if (!(file instanceof File)) {
-      return NextResponse.json({ error: "Nessun file ricevuto" }, { status: 400 });
+    if (!(await deviceExists(codice))) throw new DeviceError(`Dispositivo ${codice} non trovato`, 404);
+    const originale = await leggiFotoCaricata(form);
+    let dataUri: string;
+    try {
+      await verificaFoto(originale);
+      dataUri = await imageToDataUri(originale);
+    } catch (err) {
+      throw new DeviceError((err as Error).message);
     }
-    if (!file.type.startsWith("image/")) {
-      return NextResponse.json({ error: "Il file deve essere un'immagine" }, { status: 400 });
-    }
-
-    const dataUri = await imageToDataUri(Buffer.from(await file.arrayBuffer()));
     const photos = await addDevicePhoto({
       codice,
       tipo: typeof tipo === "string" ? tipo : "",
@@ -53,7 +54,7 @@ export async function POST(
     registraAttivita(req, { azione: "Foto aggiunta", oggetto: `Ausilio ${codice}` });
     return NextResponse.json({ photos });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+    return rispostaErrore(err, 400);
   }
 }
 
@@ -74,6 +75,6 @@ export async function DELETE(
     registraAttivita(req, { azione: "Foto eliminata", oggetto: `Ausilio ${codice}` });
     return NextResponse.json({ photos });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+    return rispostaErrore(err, 400);
   }
 }

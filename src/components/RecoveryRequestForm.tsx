@@ -4,7 +4,7 @@ import { useState } from "react";
 
 export function RecoveryRequestForm() {
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function requestRecovery() {
@@ -12,24 +12,35 @@ export function RecoveryRequestForm() {
     setError(null);
     try {
       const response = await fetch("/api/auth/recovery/request", { method: "POST" });
-      const body = (await response.json().catch(() => ({}))) as { message?: string; error?: string };
-      if (!response.ok) throw new Error(body.error || "Invio non riuscito");
-      setMessage(body.message || "Email inviata.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Invio non riuscito");
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      if (response.ok) setSent(true);
+      else setError(body.error || "Non è stato possibile inviare l'email. Riprova tra qualche minuto.");
+    } catch {
+      setError("Connessione assente: controlla la rete e riprova.");
     } finally {
       setLoading(false);
     }
   }
 
+  if (sent) {
+    return (
+      <div className="banner success accesso-sent" role="status">
+        <strong>Email inviata.</strong> Aprila e premi il collegamento accanto al tuo username: vale 15 minuti.
+        Se non la trovi, guarda anche nello spam.
+      </div>
+    );
+  }
+
   return (
-    <div>
-      <button className="btn primary login-submit" type="button" onClick={requestRecovery} disabled={loading || Boolean(message)}>
+    <>
+      {error ? (
+        <div className="banner error" role="alert">
+          {error}
+        </div>
+      ) : null}
+      <button className="btn primary login-submit" type="button" onClick={requestRecovery} disabled={loading}>
         {loading ? "Invio in corso…" : "Invia email di recupero"}
       </button>
-      {message ? <div className="banner success recovery-result" role="status">{message}</div> : null}
-      {error ? <div className="banner error recovery-result" role="alert">{error}</div> : null}
-      <a className="login-recovery-link" href="/login">Torna all’accesso</a>
-    </div>
+    </>
   );
 }

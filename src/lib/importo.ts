@@ -17,12 +17,19 @@ export function parseNumero(v: string | undefined | null): number | null {
   if (v == null) return null;
   const testo = v.trim();
   if (testo === "") return null;
-  const pulito = testo
-    .replace(/[€\s ]/g, "")
-    // Il punto separa le migliaia solo se ha esattamente tre cifre dopo:
-    // in "1.234,50" va tolto, in "100.50" è il separatore decimale.
-    .replace(/\.(?=\d{3}(\D|$))/g, "")
-    .replace(",", ".");
-  const n = Number(pulito);
-  return Number.isFinite(n) ? n : null;
+  let pulito = testo.replace(/[€\s\u00a0]/g, "");
+  if (pulito.includes(",") && pulito.lastIndexOf(".") > pulito.lastIndexOf(",")) {
+    // "1,234.50", scritto all'inglese: qui è la virgola a separare le migliaia.
+    pulito = pulito.replace(/,/g, "");
+  } else {
+    pulito = pulito
+      // Il punto separa le migliaia solo se ha esattamente tre cifre dopo:
+      // in "1.234,50" va tolto, in "100.50" è il separatore decimale. Una
+      // cifra che comincia per zero ("0.125") non ha migliaia da separare.
+      .replace(/^(-?[1-9]\d{0,2})((?:\.\d{3})+)(?=,|$)/, (_, testa: string, gruppi: string) => testa + gruppi.replace(/\./g, ""))
+      .replace(",", ".");
+  }
+  // Solo cifre: Number() accetterebbe anche "1e5", "0x10" e "Infinity".
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(pulito)) return null;
+  return Number(pulito);
 }

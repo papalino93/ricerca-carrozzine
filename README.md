@@ -22,7 +22,7 @@ documenti di noleggio in PDF.
   account (username/password) per l'accesso a `/admin`, oltre alle
   credenziali principali impostate su Vercel.
 - **Documento di noleggio** (da ogni scheda, in ricerca e in admin): genera
-  un "Verbale di consegna" o "Verbale di restituzione" in PDF, con i campi
+  un "Contratto di noleggio" o "Verbale di restituzione" in PDF, con i campi
   precompilati ma modificabili prima del download.
 - **Fascicoli Plantari** (`/admin/fascicoli`): fascicolo digitale per i
   plantari su misura (anagrafica, privacy, anamnesi, esame del piede,

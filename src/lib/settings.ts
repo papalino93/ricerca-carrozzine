@@ -1,5 +1,7 @@
 import "server-only";
 import { allineaColonne } from "./colonne";
+import { DatiNonValidi, rigaDiTesto } from "./impostazioni-validazione";
+import { parseNumero } from "./importo";
 import { readSheet, writeSheet } from "./sheets";
 
 export interface CompanySettings {
@@ -7,6 +9,8 @@ export interface CompanySettings {
   indirizzo: string;
   partitaIva: string;
   telefono: string;
+  /** Non più usato: i documenti hanno sempre il marchio Medical Center (vedi
+   * pdf/logo.tsx). Resta perché la colonna esiste nel foglio. */
   logoUrl: string;
   /** Firma caricata una volta sola da Impostazioni, inserita automaticamente
    * al posto della riga vuota "Firma della direzione" nella stampa di
@@ -99,9 +103,12 @@ export const EMPTY_SETTINGS: CompanySettings = {
 // `Number(v) || fallback` tratterebbe un valore salvato apposta come 0 (es.
 // programma fedeltà messo in pausa con "punti per euro" a zero) come cella
 // vuota, ripristinando il default a ogni lettura — qui invece 0 resta 0.
+// Il gestionale scrive "0.5", chi corregge il foglio a mano "0,5": Number
+// capisce solo il primo, parseNumero copre il secondo.
 function numOrDefault(v: string | undefined, fallback: number): number {
+  if (v == null || v.trim() === "") return fallback;
   const n = Number(v);
-  return v != null && v.trim() !== "" && Number.isFinite(n) ? n : fallback;
+  return Number.isFinite(n) ? n : (parseNumero(v) ?? fallback);
 }
 
 /**
@@ -118,9 +125,10 @@ export async function getSettingsSafe(): Promise<CompanySettings> {
 
 export async function getSettings(): Promise<CompanySettings> {
   const rows = await readSheet(TAB);
-  if (!rows[1]) return EMPTY_SETTINGS;
-  const row = allineaColonne(rows[0], HEADER, rows[1]);
+  return rows[1] ? daRiga(allineaColonne(rows[0], HEADER, rows[1])) : EMPTY_SETTINGS;
+}
 
+function daRiga(row: string[]): CompanySettings {
   const [
     ragioneSociale,
     indirizzo,
@@ -157,60 +165,111 @@ export async function getSettings(): Promise<CompanySettings> {
 // Ben sotto il limite di 50.000 caratteri per cella di Google Sheets: un
 // testo più lungo farebbe fallire l'intero salvataggio delle impostazioni
 // (compreso il logo, che vive in un'altra cella della stessa riga).
-const MAX_CONDIZIONI_LENGTH = 20000;
+const MAX_TESTO_LEGALE = 20000;
+const MAX_IMMAGINE = 49_000;
 
-export async function saveSettings(settings: CompanySettings): Promise<void> {
-  if (settings.condizioniGenerali.length > MAX_CONDIZIONI_LENGTH) {
-    throw new Error(
-      `Le condizioni generali superano i ${MAX_CONDIZIONI_LENGTH} caratteri: abbreviale prima di salvare.`
+// Il generatore PDF (@react-pdf/renderer) carica logo e firma come farebbe
+// un browser: un URL http(s) o un percorso locale verrebbero risolti e
+// richiesti dal server. Si ammettono solo PNG e JPEG incorporati, i due
+// formati che /api/upload-logo produce e che i PDF sanno stampare: un
+// generico "data:image/" lasciava passare anche gli SVG.
+const IMMAGINE_RE = /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+function testoLegale(valore: unknown, etichetta: string): string {
+  if (typeof valore !== "string") throw new DatiNonValidi(`${etichetta}: valore non valido.`);
+  const pulito = valore.replace(/\r\n?/g, "\n").trim();
+  if (pulito.length > MAX_TESTO_LEGALE) {
+    throw new DatiNonValidi(
+      `${etichetta}: ${pulito.length.toLocaleString("it-IT")} caratteri, il massimo è ${MAX_TESTO_LEGALE.toLocaleString("it-IT")}. Abbrevia il testo prima di salvare.`
     );
   }
-  if (settings.informativaPrivacy.length > MAX_CONDIZIONI_LENGTH) {
-    throw new Error(
-      `L'informativa privacy supera i ${MAX_CONDIZIONI_LENGTH} caratteri: abbreviala prima di salvare.`
-    );
+  return pulito;
+}
+
+function immagine(valore: unknown, etichetta: string): string {
+  if (valore === "") return "";
+  if (typeof valore !== "string" || valore.length > MAX_IMMAGINE || !IMMAGINE_RE.test(valore)) {
+    throw new DatiNonValidi(`${etichetta}: usa il pulsante di caricamento per scegliere un'immagine.`);
   }
-  if (settings.regolamentoFedelta.length > MAX_CONDIZIONI_LENGTH) {
-    throw new Error(
-      `Il regolamento fedeltà supera i ${MAX_CONDIZIONI_LENGTH} caratteri: abbrevialo prima di salvare.`
-    );
+  return valore;
+}
+
+function numeroNonNegativo(valore: unknown, etichetta: string): string {
+  const n = typeof valore === "number" ? valore : NaN;
+  if (!Number.isFinite(n) || n < 0 || n > 1_000_000) {
+    throw new DatiNonValidi(`${etichetta}: serve un numero, zero o più.`);
   }
-  if (settings.informativaPrivacyFedelta.length > MAX_CONDIZIONI_LENGTH) {
-    throw new Error(
-      `L'informativa privacy fedeltà supera i ${MAX_CONDIZIONI_LENGTH} caratteri: abbreviala prima di salvare.`
-    );
-  }
-  if (!(settings.puntiPerEuro >= 0) || !(settings.sogliaPremioPunti >= 0) || !(settings.sogliaPremioEuro >= 0)) {
-    throw new Error("I valori del programma fedeltà devono essere numeri non negativi.");
-  }
-  // Il generatore PDF (@react-pdf/renderer) carica logoUrl come farebbe un
-  // browser: un URL http(s) o un percorso locale verrebbero risolti e
-  // richiesti dal server. Ammettiamo solo un data URI (o vuoto), come
-  // produce /api/upload-logo, per non trasformare questo campo in un modo
-  // di far contattare al server host arbitrari.
-  if (settings.logoUrl && !settings.logoUrl.startsWith("data:image/")) {
-    throw new Error("Logo non valido: usa il caricamento immagine, non un URL esterno.");
-  }
-  // Stesso motivo e stessa regola del logo qui sopra.
-  if (settings.firmaDirezioneUrl && !settings.firmaDirezioneUrl.startsWith("data:image/")) {
-    throw new Error("Firma non valida: usa il caricamento immagine, non un URL esterno.");
-  }
-  await writeSheet(TAB, [
-    HEADER,
-    [
-      settings.ragioneSociale,
-      settings.indirizzo,
-      settings.partitaIva,
-      settings.telefono,
-      settings.logoUrl,
-      settings.firmaDirezioneUrl,
-      settings.condizioniGenerali,
-      settings.informativaPrivacy,
-      String(settings.puntiPerEuro),
-      String(settings.sogliaPremioPunti),
-      String(settings.sogliaPremioEuro),
-      settings.regolamentoFedelta,
-      settings.informativaPrivacyFedelta,
-    ],
-  ]);
+  return String(n);
+}
+
+/** Per ogni impostazione, la colonna del foglio e il controllo da superare. */
+const CAMPI: Record<keyof CompanySettings, { colonna: string; controlla: (v: unknown) => string }> = {
+  ragioneSociale: {
+    colonna: "RagioneSociale",
+    controlla: (v) => rigaDiTesto(v, "Ragione sociale", { max: 150, obbligatorio: false }),
+  },
+  indirizzo: {
+    colonna: "Indirizzo",
+    controlla: (v) => rigaDiTesto(v, "Indirizzo sede", { max: 200, obbligatorio: false }),
+  },
+  partitaIva: {
+    colonna: "PartitaIVA",
+    controlla: (v) => rigaDiTesto(v, "Partita IVA", { max: 30, obbligatorio: false }),
+  },
+  telefono: {
+    colonna: "Telefono",
+    controlla: (v) => rigaDiTesto(v, "Telefono", { max: 60, obbligatorio: false }),
+  },
+  logoUrl: { colonna: "LogoURL", controlla: (v) => immagine(v, "Logo") },
+  firmaDirezioneUrl: { colonna: "FirmaDirezioneURL", controlla: (v) => immagine(v, "Firma") },
+  condizioniGenerali: { colonna: "CondizioniGenerali", controlla: (v) => testoLegale(v, "Condizioni generali") },
+  informativaPrivacy: { colonna: "InformativaPrivacy", controlla: (v) => testoLegale(v, "Informativa privacy") },
+  puntiPerEuro: { colonna: "PuntiPerEuro", controlla: (v) => numeroNonNegativo(v, "Punti per ogni euro speso") },
+  sogliaPremioPunti: {
+    colonna: "SogliaPremioPunti",
+    controlla: (v) => numeroNonNegativo(v, "Punti necessari per il premio"),
+  },
+  sogliaPremioEuro: { colonna: "SogliaPremioEuro", controlla: (v) => numeroNonNegativo(v, "Valore del premio") },
+  regolamentoFedelta: { colonna: "RegolamentoFedelta", controlla: (v) => testoLegale(v, "Regolamento fedeltà") },
+  informativaPrivacyFedelta: {
+    colonna: "InformativaPrivacyFedelta",
+    controlla: (v) => testoLegale(v, "Informativa privacy fedeltà"),
+  },
+};
+
+/**
+ * Aggiorna SOLO le impostazioni presenti in `modifiche` e restituisce
+ * quelle risultanti.
+ *
+ * Prima ogni salvataggio riscriveva tutta la riga con ciò che il browser
+ * aveva in memoria: bastava una scheda aperta dal giorno prima, usata per
+ * correggere il telefono, per rimettere le vecchie condizioni generali e il
+ * vecchio logo senza che nessuno se ne accorgesse. Ora ogni riquadro manda
+ * i propri campi e il resto della riga resta com'è, comprese le colonne che
+ * questa versione del gestionale non conosce.
+ */
+export async function aggiornaSettings(modifiche: Record<string, unknown>): Promise<CompanySettings> {
+  const chiavi = (Object.keys(CAMPI) as (keyof CompanySettings)[]).filter((k) => modifiche[k] !== undefined);
+  if (chiavi.length === 0) throw new DatiNonValidi("Nessuna impostazione da salvare.");
+  const nuovi = chiavi.map((k) => ({
+    indice: HEADER.indexOf(CAMPI[k].colonna),
+    valore: CAMPI[k].controlla(modifiche[k]),
+  }));
+
+  const rows = await readSheet(TAB);
+  const nomi = rows[0] ?? [];
+  // Le colonne che questa versione non conosce si accodano dopo le sue. Una
+  // colonna solo rinominata a mano la legge già allineaColonne, per posizione.
+  const extra = nomi
+    .map((_, i) => i)
+    .filter((i) => !HEADER.includes(nomi[i]) && (i >= HEADER.length || nomi.includes(HEADER[i])));
+  const riordina = (r: string[]) => [
+    ...HEADER.map((_, i) => allineaColonne(nomi, HEADER, r)[i] ?? ""),
+    ...extra.map((i) => r[i] ?? ""),
+  ];
+  const riga = riordina(rows[1] ?? []);
+  for (const { indice, valore } of nuovi) riga[indice] = valore;
+
+  await writeSheet(TAB, [[...HEADER, ...extra.map((i) => nomi[i])], riga, ...rows.slice(2).map(riordina)]);
+  return daRiga(riga);
 }

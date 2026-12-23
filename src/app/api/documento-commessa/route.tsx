@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
     return new NextResponse(new Blob([bytes]), {
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="scheda-commessa-${numero}.pdf"`,
+        "Content-Disposition": `inline; filename="scheda-commessa-${numero}.pdf"`,
         "Cache-Control": "no-store",
       },
     });

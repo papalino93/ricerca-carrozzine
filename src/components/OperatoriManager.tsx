@@ -1,22 +1,25 @@
 "use client";
 
+import { useRef, useState } from "react";
 import { networkErrorMessage, readJson } from "@/lib/fetch-json";
-import { useState } from "react";
 import { useConfirm } from "./ConfirmDialog";
 
 interface OperatoriManagerProps {
   initialOperatori: string[];
+  onToast: (message: string) => void;
 }
 
-export function OperatoriManager({ initialOperatori }: OperatoriManagerProps) {
+export function OperatoriManager({ initialOperatori, onToast }: OperatoriManagerProps) {
   const confirmAction = useConfirm();
   const [operatori, setOperatori] = useState(initialOperatori);
   const [nome, setNome] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -28,7 +31,10 @@ export function OperatoriManager({ initialOperatori }: OperatoriManagerProps) {
       const body = await readJson(res);
       if (!res.ok) throw new Error(body.error || "Impossibile aggiungere l'operatore");
       setOperatori(body.operatori);
+      onToast(`${nome.trim()} aggiunto agli operatori`);
       setNome("");
+      // Di solito se ne inseriscono diversi di fila.
+      inputRef.current?.focus();
     } catch (err) {
       setError(networkErrorMessage(err));
     } finally {
@@ -39,8 +45,8 @@ export function OperatoriManager({ initialOperatori }: OperatoriManagerProps) {
   async function handleRemove(operatore: string) {
     if (
       !(await confirmAction({
-        title: `Rimuovere "${operatore}" dagli operatori?`,
-        description: "Le commesse già assegnate a questo nome restano invariate.",
+        title: `Rimuovere “${operatore}” dagli operatori?`,
+        description: "Non comparirà più nelle nuove commesse. Quelle già assegnate a questo nome restano invariate.",
         confirmLabel: "Rimuovi operatore",
         tone: "danger",
       }))
@@ -53,6 +59,7 @@ export function OperatoriManager({ initialOperatori }: OperatoriManagerProps) {
       const body = await readJson(res);
       if (!res.ok) throw new Error(body.error || "Impossibile rimuovere l'operatore");
       setOperatori(body.operatori);
+      onToast(`${operatore} rimosso dagli operatori`);
     } catch (err) {
       setError(networkErrorMessage(err));
     } finally {
@@ -61,55 +68,59 @@ export function OperatoriManager({ initialOperatori }: OperatoriManagerProps) {
   }
 
   return (
-    <div className="panel">
+    <section className="panel">
       <h2>Operatori</h2>
-      <p className="hint" style={{ marginBottom: 12 }}>
-        Chi lavora al banco: compaiono nel menu a tendina &ldquo;Operatore&rdquo; quando si apre
-        una commessa, invece di doverlo scrivere ogni volta.
+      <p className="hint imp-intro">
+        I nomi da scegliere nel campo “Operatore” delle commesse. Non sono accessi: non servono per entrare nel
+        gestionale.
       </p>
 
-      {error ? <div className="banner error">{error}</div> : null}
+      {error ? (
+        <div className="banner error" role="alert">
+          {error}
+        </div>
+      ) : null}
 
       {operatori.length === 0 ? (
-        <p className="hint">Nessun operatore configurato.</p>
+        <p className="imp-vuoto">Nessun operatore: aggiungi qui sotto chi lavora al banco.</p>
       ) : (
-        <div className="admin-table-wrap" style={{ marginBottom: 16 }}>
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>Nome</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {operatori.map((o) => (
-                <tr key={o}>
-                  <td>{o}</td>
-                  <td>
-                    <div className="card-actions" style={{ marginTop: 0 }}>
-                      <button className="btn danger" type="button" onClick={() => handleRemove(o)} disabled={saving}>
-                        Rimuovi
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul className="imp-lista">
+          {operatori.map((o) => (
+            <li key={o} className="imp-voce">
+              <span className="imp-voce-nome">{o}</span>
+              <span className="imp-voce-azioni">
+                <button
+                  className="btn ghost imp-elimina"
+                  type="button"
+                  onClick={() => handleRemove(o)}
+                  disabled={saving}
+                  aria-label={`Rimuovi ${o}`}
+                >
+                  Rimuovi
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
 
-      <form onSubmit={handleAdd}>
+      <form className="imp-aggiungi" onSubmit={handleAdd}>
         <div className="field">
-          <label>Nuovo operatore</label>
-          <input value={nome} onChange={(e) => setNome(e.target.value)} required />
+          <label htmlFor="imp-nuovo-operatore">Nuovo operatore</label>
+          <input
+            id="imp-nuovo-operatore"
+            ref={inputRef}
+            value={nome}
+            onChange={(e) => setNome(e.target.value)}
+            maxLength={60}
+            autoComplete="off"
+            required
+          />
         </div>
-        <div className="card-actions">
-          <button className="btn primary" type="submit" disabled={saving}>
-            {saving ? "Salvataggio…" : "Aggiungi operatore"}
-          </button>
-        </div>
+        <button className="btn primary" type="submit" disabled={saving || !nome.trim()}>
+          Aggiungi
+        </button>
       </form>
-    </div>
+    </section>
   );
 }

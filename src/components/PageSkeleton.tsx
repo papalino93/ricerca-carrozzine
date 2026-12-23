@@ -11,11 +11,13 @@
  */
 export function PageSkeleton({ righe = 6 }: { righe?: number }) {
   return (
-    <div className="wrap" aria-busy="true" aria-live="polite">
-      <span className="sr-only">Caricamento in corso…</span>
-      <div className="skel-title" />
-      <div className="skel-sub" />
-      <div className="panel" style={{ marginTop: 18 }}>
+    <div className="wrap" aria-busy="true">
+      <span className="sr-only" role="status">
+        Caricamento in corso…
+      </span>
+      <div className="skel-title" aria-hidden="true" />
+      <div className="skel-sub" aria-hidden="true" />
+      <div className="panel" aria-hidden="true" style={{ marginTop: 18 }}>
         <div className="skel-bar" style={{ height: 44, marginBottom: 16 }} />
         {Array.from({ length: righe }).map((_, i) => (
           <div key={i} className="skel-row">

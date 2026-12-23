@@ -4,7 +4,9 @@ import { getFascicoloAllegatoImmagine } from "@/lib/fascicoli-allegati";
 
 export const runtime = "nodejs";
 
-const DATA_URI_RE = /^data:([^;]+);base64,(.+)$/;
+// Solo immagini "piatte": un contenuto ritoccato a mano nel foglio (HTML, SVG
+// con script) non deve poter essere servito dal dominio del gestionale.
+const DATA_URI_RE = /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
 
 // Serve una singola immagine allegata, invece di portarla nell'elenco (vedi
 // fascicoli-allegati.ts): solo per allegati di formato "immagine", i PDF
@@ -28,6 +30,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ nume
     return new NextResponse(new Blob([bytes]), {
       headers: {
         "Content-Type": mime,
+        "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, max-age=31536000, immutable",
       },
     });

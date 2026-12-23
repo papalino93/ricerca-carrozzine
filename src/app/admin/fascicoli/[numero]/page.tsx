@@ -1,12 +1,22 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getFascicolo } from "@/lib/fascicoli";
+import { listFascicoloPdfLog } from "@/lib/fascicoli-pdf-log";
 import { listClients, normalizeName, EMPTY_CLIENT_TEMPLATE } from "@/lib/clients";
 import { listCommesse } from "@/lib/commesse";
+import { listOperatori } from "@/lib/operatori";
 import { FascicoloEditorClient } from "@/components/FascicoloEditorClient";
 
 export const dynamic = "force-dynamic";
 
-export default async function FascicoloPage({ params }: { params: Promise<{ numero: string }> }) {
+type Props = { params: Promise<{ numero: string }> };
+
+// Con più fascicolazioni aperte, le schede del browser si distinguono.
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  return { title: `${(await params).numero} · Medical Center` };
+}
+
+export default async function FascicoloPage({ params }: Props) {
   const { numero } = await params;
 
   let fascicolo;
@@ -21,14 +31,15 @@ export default async function FascicoloPage({ params }: { params: Promise<{ nume
   }
   if (!fascicolo) notFound();
 
-  const [clients, commesse] = await Promise.all([
-    listClients().catch(() => []),
+  const [clients, commesse, operatori, stampe] = await Promise.all([
+    // null (non un elenco vuoto) se la lettura fallisce: "non riesco a
+    // leggere l'anagrafica" e "il cliente non c'è" sono due cose diverse.
+    listClients().catch(() => null),
     listCommesse().catch(() => []),
+    listOperatori().catch(() => []),
+    listFascicoloPdfLog(numero).catch(() => []),
   ]);
-  const cliente =
-    clients.find((c) => normalizeName(c.nome) === normalizeName(fascicolo.clienteNome)) ??
-    EMPTY_CLIENT_TEMPLATE(fascicolo.clienteNome, fascicolo.clienteCF);
-  const commesseOptions = commesse.map((c) => ({ numero: c.numero, cliente: c.cliente }));
+  const trovato = clients?.find((c) => normalizeName(c.nome) === normalizeName(fascicolo.clienteNome));
 
   return (
     // key: forza il rimontaggio passando da un fascicolo all'altro, così
@@ -37,8 +48,11 @@ export default async function FascicoloPage({ params }: { params: Promise<{ nume
     <FascicoloEditorClient
       key={fascicolo.numero}
       initialFascicolo={fascicolo}
-      initialCliente={cliente}
-      commesse={commesseOptions}
+      initialCliente={trovato ?? EMPTY_CLIENT_TEMPLATE(fascicolo.clienteNome, fascicolo.clienteCF)}
+      statoCliente={trovato ? "trovato" : clients ? "assente" : "non_letto"}
+      commesse={commesse.map((c) => ({ numero: c.numero, cliente: c.cliente }))}
+      operatori={operatori}
+      stampe={stampe}
     />
   );
 }

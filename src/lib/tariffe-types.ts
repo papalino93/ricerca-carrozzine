@@ -66,7 +66,7 @@ export function sottocategoriaSenzaTariffaSpecifica(
 
 export function fmtTariffa(t: Tariffa): string {
   const importo = t.importo.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return `${importo} € al ${t.unita === "settimana" ? "settimana" : "giorno"}`;
+  return `${importo} € ${t.unita === "settimana" ? "alla settimana" : "al giorno"}`;
 }
 
 export function fmtEuro(importo: number): string {

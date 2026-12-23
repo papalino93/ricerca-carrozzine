@@ -1,7 +1,19 @@
 import "server-only";
-import { readSheet, writeSheet } from "./sheets";
+import { appendRow, readSheet, writeSheet } from "./sheets";
 import { nextNumeroFidelity } from "./counter";
 import { parseNumero } from "./importo";
+import { pulisciCodiceFiscale } from "./codice-fiscale";
+import {
+  CAMPI_ANAGRAFICA,
+  findClientIndex,
+  normalizeName,
+  parseDataIso,
+  phoneDigits,
+  type AnagraficaPatch,
+} from "./client-names";
+import { leggiCsvClienti } from "./client-csv";
+
+export { normalizeName } from "./client-names";
 
 export interface ClientRecord {
   nome: string;
@@ -35,6 +47,13 @@ export interface ClientRecord {
    * precedenti in quelle posizioni esatte, spostarle romperebbe tutta
    * l'anagrafica esistente. */
   codiceFiscale: string | null;
+}
+
+/** Via, CAP e città raccolti al momento del noleggio. */
+export interface Recapito {
+  indirizzo: string | null;
+  cap: string | null;
+  localita: string | null;
 }
 
 const TAB = "Clienti";
@@ -96,7 +115,10 @@ function toClient(row: string[]): ClientRecord {
     provincia: provincia || null,
     cellulare: cellulare || null,
     email: email || null,
-    dataNascita: dataNascita || null,
+    // L'export di fedelta.store scrive "GG/MM/AAAA", il resto dell'app
+    // "AAAA-MM-GG": letta così com'era, nei campi data (qui e nella
+    // fascicolazione) sembrava mancante pur essendoci.
+    dataNascita: parseDataIso(dataNascita) ?? (dataNascita || null),
     luogoNascita: luogoNascita || null,
     fidelity: fidelity || null,
     categoria: categoria || null,
@@ -137,19 +159,92 @@ async function readClients(): Promise<ClientRecord[]> {
   return rows.slice(1).filter((row) => row.length > 0 && row[0]).map(toClient);
 }
 
+/** Errore da mostrare all'operatore così com'è, con lo stato HTTP giusto (di
+ * default 400: una richiesta sbagliata, non un guasto del server). */
+export class ClientiError extends Error {
+  constructor(
+    message: string,
+    public status = 400,
+    /** Nome del cliente già presente che ha causato il rifiuto, se c'è:
+     * l'interfaccia lo usa per proporre di aprire quella scheda. */
+    public esistente: string | null = null
+  ) {
+    super(message);
+  }
+}
+
 /**
- * Forma con cui si confrontano due nomi cliente. Da usare SEMPRE su
- * entrambi i lati del confronto: se si normalizza solo il nome in ingresso,
- * una riga salvata con uno spazio di troppo (copiata a mano nel foglio, o
- * arrivata da un import) non viene riconosciuta e si finisce per creare un
- * secondo cliente con lo stesso nome — con punti e tessera separati.
+ * Le modifiche all'anagrafica leggono tutta la tab, cambiano una riga e
+ * riscrivono: due richieste sovrapposte (un doppio clic, una commessa salvata
+ * mentre si corregge un indirizzo) si cancellerebbero a vicenda. Qui si
+ * mettono in fila. Vale solo dentro la stessa istanza del server: fra istanze
+ * diverse Google Sheets non offre transazioni.
  *
- * Anche gli spazi INTERNI vanno collassati: "Mario  Rossi" digitato con due
- * spazi è la stessa persona di "Mario Rossi", e senza questo diventerebbero
- * due clienti distinti con due saldi punti.
+ * L'attesa ha un limite, altrimenti una sola scrittura rimasta appesa
+ * bloccherebbe per sempre tutte le successive.
  */
-export function normalizeName(nome: string): string {
-  return nome.trim().replace(/\s+/g, " ").toLowerCase();
+let ultimaScrittura: Promise<unknown> = Promise.resolve();
+const ATTESA_MASSIMA_MS = 10_000;
+
+function inFila<T>(operazione: () => Promise<T>): Promise<T> {
+  const precedente = ultimaScrittura;
+  const turno = (async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      precedente,
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, ATTESA_MASSIMA_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    return operazione();
+  })();
+  ultimaScrittura = turno.catch(() => undefined);
+  return turno;
+}
+
+async function saveClients(clients: ClientRecord[]): Promise<void> {
+  await writeSheet(TAB, [HEADER, ...clients.map(toRow)]);
+}
+
+const ETICHETTE: Partial<Record<keyof typeof CAMPI_ANAGRAFICA, string>> = {
+  nomeProprio: "nome",
+  localita: "comune",
+  dataNascita: "data di nascita",
+  luogoNascita: "luogo di nascita",
+  codiceFiscale: "codice fiscale",
+};
+
+const NOME_MAX = 120;
+
+function pulisciNome(nome: unknown): string {
+  const v = typeof nome === "string" ? nome.trim().replace(/\s+/g, " ") : "";
+  // Almeno una lettera o cifra: il nome finisce nell'indirizzo della scheda,
+  // e "." o "/" non porterebbero da nessuna parte.
+  if (!/[\p{L}\p{N}]/u.test(v)) throw new ClientiError("Il nome è obbligatorio");
+  if (v.length > NOME_MAX) throw new ClientiError(`Il nome è troppo lungo (massimo ${NOME_MAX} caratteri)`);
+  return v;
+}
+
+/** Tiene solo i campi modificabili, ripuliti. Chi non manda un campo non lo
+ * tocca; mandarlo vuoto lo cancella. */
+export function pulisciAnagrafica(input: unknown): AnagraficaPatch {
+  const patch: AnagraficaPatch = {};
+  if (!input || typeof input !== "object") return patch;
+  const valori = input as Record<string, unknown>;
+  for (const campo of Object.keys(CAMPI_ANAGRAFICA) as (keyof typeof CAMPI_ANAGRAFICA)[]) {
+    const v = valori[campo];
+    if (v === undefined) continue;
+    if (v !== null && typeof v !== "string") throw new ClientiError(`Valore non valido per ${ETICHETTE[campo] ?? campo}`);
+    let testo = (v ?? "").trim().replace(/\s+/g, " ");
+    if (campo === "codiceFiscale") testo = pulisciCodiceFiscale(testo);
+    if (campo === "dataNascita") testo = parseDataIso(testo) ?? testo;
+    if (testo.length > CAMPI_ANAGRAFICA[campo]) {
+      throw new ClientiError(`Il campo ${ETICHETTE[campo] ?? campo} è troppo lungo (massimo ${CAMPI_ANAGRAFICA[campo]} caratteri)`);
+    }
+    patch[campo] = testo || null;
+  }
+  return patch;
 }
 
 /**
@@ -194,60 +289,33 @@ export async function listClients(): Promise<ClientRecord[]> {
  * fidelity card): a differenza di upsertClient, qui un nome già esistente è
  * un errore, non un aggiornamento — evita di creare per sbaglio un
  * duplicato quando si intendeva invece cercare il cliente già in anagrafica.
+ *
+ * I campi oltre al nome sono facoltativi: chi non li passa crea una scheda
+ * da completare poi.
  */
-export async function createClient(input: {
-  nome: string;
-  cellulare: string | null;
-  email: string | null;
-  indirizzo: string | null;
-  // Campi anagrafica aggiuntivi, facoltativi: usati dal modulo Fascicoli
-  // Plantari per creare un cliente con l'anagrafica già completa in un solo
-  // passaggio (invece di crearlo "vuoto" e poi correggerlo con
-  // updateClientAnagrafica). Chi non li passa ottiene lo stesso identico
-  // comportamento di sempre.
-  cognome?: string | null;
-  nomeProprio?: string | null;
-  codiceFiscale?: string | null;
-  dataNascita?: string | null;
-  luogoNascita?: string | null;
-  telefono?: string | null;
-  cap?: string | null;
-  localita?: string | null;
-  provincia?: string | null;
-}): Promise<{ client: ClientRecord; clients: ClientRecord[] }> {
-  const nome = input.nome.trim();
-  if (!nome) throw new Error("Nome obbligatorio");
-  const clients = await readClients();
-  if (clients.some((c) => normalizeName(c.nome) === normalizeName(nome))) {
-    throw new Error(`"${nome}" esiste già in anagrafica`);
-  }
-  // Il numero di tessera è assegnato qui, mai digitato dall'operatore:
-  // deve restare univoco (vedi counter.ts).
-  const fidelity = await nextNumeroFidelity();
-  const client: ClientRecord = {
-    nome,
-    telefono: input.telefono || null,
-    ultimoContratto: null,
-    ultimoNoleggio: null,
-    cognome: input.cognome || null,
-    nomeProprio: input.nomeProprio || null,
-    sesso: null,
-    indirizzo: input.indirizzo || null,
-    cap: input.cap || null,
-    localita: input.localita || null,
-    provincia: input.provincia || null,
-    cellulare: input.cellulare || null,
-    email: input.email || null,
-    dataNascita: input.dataNascita || null,
-    luogoNascita: input.luogoNascita || null,
-    fidelity,
-    categoria: null,
-    punti: 0,
-    codiceFiscale: input.codiceFiscale?.trim().toUpperCase() || null,
-  };
-  clients.push(client);
-  await writeSheet(TAB, [HEADER, ...clients.map(toRow)]);
-  return { client, clients };
+export async function createClient(
+  input: { nome: string } & AnagraficaPatch
+): Promise<{ client: ClientRecord; clients: ClientRecord[] }> {
+  const nome = pulisciNome(input.nome);
+  const anagrafica = pulisciAnagrafica(input);
+  return inFila(async () => {
+    const clients = await readClients();
+    const idx = findClientIndex(clients, nome);
+    if (idx !== -1) {
+      throw new ClientiError(`"${clients[idx].nome}" esiste già in anagrafica`, 409, clients[idx].nome);
+    }
+    const client: ClientRecord = {
+      ...EMPTY_CLIENT_TEMPLATE(nome),
+      ...anagrafica,
+      // Il numero di tessera è assegnato qui, mai digitato dall'operatore:
+      // deve restare univoco (vedi counter.ts).
+      fidelity: await nextNumeroFidelity(clients.map((c) => c.fidelity)),
+    };
+    // Una riga in coda, non tutta la tab: non può sovrascrivere quello che
+    // un'altra postazione sta salvando nello stesso momento.
+    await appendRow(TAB, toRow(client), HEADER);
+    return { client, clients: [...clients, client] };
+  });
 }
 
 /**
@@ -256,46 +324,103 @@ export async function createClient(input: {
  * indirizzo). A differenza di upsertClient (pensato per i noleggi, che
  * aggiorna solo nome/telefono/noleggio) qui il chiamante può correggere
  * qualunque campo anagrafico esplicitamente — usata dal modulo Fascicoli
- * Plantari e riusabile ovunque serva un "modifica scheda cliente".
+ * Plantari e dalla scheda cliente.
+ *
+ * Con `nuovoNome` corregge anche il nome. Il nome è la chiave con cui
+ * noleggi/commesse/storico/fascicoli si collegano al cliente: chi chiama deve
+ * averlo già propagato (vedi PATCH in api/clienti), qui cambia solo la riga
+ * anagrafica.
  */
 export async function updateClientAnagrafica(
   nomeAttuale: string,
-  patch: Partial<Omit<ClientRecord, "punti" | "fidelity">>
+  patch: AnagraficaPatch,
+  nuovoNome?: string
 ): Promise<ClientRecord> {
+  return inFila(async () => {
+    const clients = await readClients();
+    const idx = trovaOErrore(clients, nomeAttuale);
+    const nome = nuovoNome ? verificaNuovoNome(clients, idx, nuovoNome) : clients[idx].nome;
+    clients[idx] = { ...clients[idx], ...patch, nome };
+    await saveClients(clients);
+    return clients[idx];
+  });
+}
+
+function trovaOErrore(clients: ClientRecord[], nome: string): number {
+  const idx = findClientIndex(clients, nome);
+  if (idx === -1) throw new ClientiError(`Cliente "${nome}" non trovato: forse è stato rinominato o eliminato da un'altra postazione`, 404);
+  return idx;
+}
+
+function verificaNuovoNome(clients: ClientRecord[], idx: number, nuovoNome: string): string {
+  const nuovo = pulisciNome(nuovoNome);
+  if (normalizeName(nuovo) !== normalizeName(clients[idx].nome)) {
+    const altro = clients.find((c, i) => i !== idx && normalizeName(c.nome) === normalizeName(nuovo));
+    if (altro) throw new ClientiError(`Esiste già un cliente chiamato "${altro.nome}"`, 409, altro.nome);
+  }
+  return nuovo;
+}
+
+/** Controlla che una rinomina sia possibile PRIMA di toccare noleggi e
+ * commesse, e restituisce il nome nuovo già ripulito. */
+export async function checkRename(nomeAttuale: string, nuovoNome: string): Promise<string> {
   const clients = await readClients();
-  const idx = clients.findIndex((c) => normalizeName(c.nome) === normalizeName(nomeAttuale));
-  if (idx === -1) throw new Error(`Cliente "${nomeAttuale}" non trovato`);
-  const next: ClientRecord = { ...clients[idx], ...patch };
-  if (!next.nome.trim()) throw new Error("Nome obbligatorio");
-  clients[idx] = next;
-  await writeSheet(TAB, [HEADER, ...clients.map(toRow)]);
-  return next;
+  return verificaNuovoNome(clients, trovaOErrore(clients, nomeAttuale), nuovoNome);
+}
+
+/** Le due schede da unire, controllate: `origine` sparirà, `destinazione`
+ * resta. */
+function coppiaDaUnire(clients: ClientRecord[], origine: string, destinazione: string): [number, number] {
+  const da = trovaOErrore(clients, origine);
+  // Con due righe dallo stesso nome la seconda si trova solo escludendo la prima.
+  const esatta = clients.findIndex((c, i) => i !== da && c.nome === destinazione);
+  const a =
+    esatta !== -1 ? esatta : clients.findIndex((c, i) => i !== da && normalizeName(c.nome) === normalizeName(destinazione));
+  if (a === -1) throw new ClientiError(`Cliente "${destinazione}" non trovato`, 404);
+  const [cfDa, cfA] = [clients[da].codiceFiscale, clients[a].codiceFiscale];
+  if (cfDa && cfA && cfDa !== cfA) {
+    throw new ClientiError(
+      "Le due schede hanno codici fiscali diversi: sembrano due persone diverse. Se una delle due è sbagliata, correggi prima il codice fiscale.",
+      409
+    );
+  }
+  return [da, a];
+}
+
+export async function checkMerge(origine: string, destinazione: string): Promise<string> {
+  const clients = await readClients();
+  return clients[coppiaDaUnire(clients, origine, destinazione)[1]].nome;
 }
 
 /**
- * Corregge il nome di un cliente GIÀ in anagrafica (es. un refuso digitato
- * al primo noleggio, mai più corretto perché finora l'interfaccia non lo
- * permetteva). Il nome è anche la chiave con cui noleggi/commesse/storico
- * si collegano al cliente (vedi normalizeName): rinominarlo qui SENZA
- * propagare il cambiamento romperebbe quei collegamenti. Questa funzione
- * corregge solo la riga anagrafica; la propagazione a dispositivi/commesse/
- * storico vive nei rispettivi moduli (vedi renameClienteOvunque più sotto
- * in questo stesso file, che le orchestra tutte).
+ * Unisce una scheda doppia in un'altra: la destinazione tiene i suoi dati, si
+ * completa con quelli che le mancano, somma i punti; la riga di origine
+ * sparisce. Come per la rinomina, noleggi/commesse/storico/fascicoli vanno
+ * spostati prima, da chi chiama.
  */
-export async function renameClient(nomeAttuale: string, nuovoNome: string): Promise<ClientRecord> {
-  const nuovo = nuovoNome.trim();
-  if (!nuovo) throw new Error("Il nome non può essere vuoto");
-  const clients = await readClients();
-  const idx = clients.findIndex((c) => normalizeName(c.nome) === normalizeName(nomeAttuale));
-  if (idx === -1) throw new Error(`Cliente "${nomeAttuale}" non trovato`);
-  if (normalizeName(nuovo) !== normalizeName(nomeAttuale)) {
-    const duplicato = clients.some((c, i) => i !== idx && normalizeName(c.nome) === normalizeName(nuovo));
-    if (duplicato) throw new Error(`Esiste già un cliente chiamato "${nuovo}"`);
-  }
-  const next = { ...clients[idx], nome: nuovo };
-  clients[idx] = next;
-  await writeSheet(TAB, [HEADER, ...clients.map(toRow)]);
-  return next;
+export async function mergeClients(origine: string, destinazione: string): Promise<ClientRecord> {
+  return inFila(async () => {
+    const clients = await readClients();
+    const [da, a] = coppiaDaUnire(clients, origine, destinazione);
+    const doppia = clients[da];
+    const unita: ClientRecord = { ...clients[a] };
+    for (const campo of ["fidelity", ...Object.keys(CAMPI_ANAGRAFICA)] as ("fidelity" | keyof AnagraficaPatch)[]) {
+      unita[campo] = unita[campo] || doppia[campo];
+    }
+    // Un secondo numero di telefono non va perso se c'è un posto libero.
+    if (!unita.cellulare && doppia.telefono && phoneDigits(doppia.telefono) !== phoneDigits(unita.telefono)) {
+      unita.cellulare = doppia.telefono;
+    }
+    unita.punti += doppia.punti;
+    if ((doppia.ultimoNoleggio ?? "") > (unita.ultimoNoleggio ?? "")) {
+      unita.ultimoNoleggio = doppia.ultimoNoleggio;
+      unita.ultimoContratto = doppia.ultimoContratto;
+    }
+    clients[a] = unita;
+    clients.splice(da, 1);
+    await saveClients(clients);
+    return unita;
+  });
 }
 
 /**
@@ -311,16 +436,14 @@ export async function renameClient(nomeAttuale: string, nuovoNome: string): Prom
 export async function assignFidelity(
   nome: string
 ): Promise<{ client: ClientRecord; clients: ClientRecord[] }> {
-  const target = normalizeName(nome);
-  if (!target) throw new Error("Nome obbligatorio");
-  const clients = await readClients();
-  const idx = clients.findIndex((c) => normalizeName(c.nome) === target);
-  if (idx === -1) throw new Error(`"${nome}" non è in anagrafica`);
-  if (clients[idx].fidelity) return { client: clients[idx], clients };
-
-  clients[idx] = { ...clients[idx], fidelity: await nextNumeroFidelity() };
-  await writeSheet(TAB, [HEADER, ...clients.map(toRow)]);
-  return { client: clients[idx], clients };
+  return inFila(async () => {
+    const clients = await readClients();
+    const idx = trovaOErrore(clients, nome);
+    if (clients[idx].fidelity) return { client: clients[idx], clients };
+    clients[idx] = { ...clients[idx], fidelity: await nextNumeroFidelity(clients.map((c) => c.fidelity)) };
+    await saveClients(clients);
+    return { client: clients[idx], clients };
+  });
 }
 
 /**
@@ -334,248 +457,208 @@ export async function upsertClient(input: {
   telefono: string | null;
   contratto: string | null;
   dal: string | null;
+  /** Dal modulo di noleggio; i campi lasciati vuoti non cancellano nulla. */
+  recapito?: Recapito | null;
 }): Promise<void> {
-  const nome = input.nome.trim();
+  const nome = input.nome.trim().replace(/\s+/g, " ");
   if (!nome) return;
-  const clients = await readClients();
-  const idx = clients.findIndex((c) => normalizeName(c.nome) === normalizeName(nome));
-  const prev = idx >= 0 ? clients[idx] : null;
-  const next: ClientRecord = {
-    nome,
-    telefono: input.telefono || prev?.telefono || null,
-    ultimoContratto: input.contratto || prev?.ultimoContratto || null,
-    ultimoNoleggio: input.dal || prev?.ultimoNoleggio || null,
-    cognome: prev?.cognome ?? null,
-    nomeProprio: prev?.nomeProprio ?? null,
-    sesso: prev?.sesso ?? null,
-    indirizzo: prev?.indirizzo ?? null,
-    cap: prev?.cap ?? null,
-    localita: prev?.localita ?? null,
-    provincia: prev?.provincia ?? null,
-    cellulare: prev?.cellulare ?? null,
-    email: prev?.email ?? null,
-    dataNascita: prev?.dataNascita ?? null,
-    luogoNascita: prev?.luogoNascita ?? null,
-    fidelity: prev?.fidelity ?? null,
-    categoria: prev?.categoria ?? null,
-    punti: prev?.punti ?? 0,
-    codiceFiscale: prev?.codiceFiscale ?? null,
-  };
-  if (idx >= 0) clients[idx] = next;
-  else clients.push(next);
-  await writeSheet(TAB, [HEADER, ...clients.map(toRow)]);
+  await inFila(async () => {
+    const clients = await readClients();
+    const idx = findClientIndex(clients, nome);
+    const prev = idx >= 0 ? clients[idx] : EMPTY_CLIENT_TEMPLATE(nome);
+    const telefono = input.telefono?.trim() || null;
+    // Il numero scritto sul noleggio è spesso il cellulare già in scheda, o
+    // lo stesso fisso con gli spazi messi diversamente: in quei casi non deve
+    // prendere il posto dell'altro numero.
+    const giaNoto =
+      telefono != null &&
+      [prev.telefono, prev.cellulare].some((t) => t && phoneDigits(t) === phoneDigits(telefono));
+    const next: ClientRecord = {
+      // Il nome resta quello della scheda: "rossi mario" scritto di fretta al
+      // banco non deve sovrascrivere "ROSSI Mario" sistemato in anagrafica.
+      ...prev,
+      telefono: giaNoto ? prev.telefono : telefono || prev.telefono,
+      // Numero nuovo al posto del vecchio: se c'è posto, il vecchio si
+      // conserva invece di sparire.
+      cellulare: prev.cellulare || (telefono && !giaNoto ? prev.telefono : null),
+    };
+    const { indirizzo, cap, localita } = input.recapito ?? {};
+    if (indirizzo) next.indirizzo = indirizzo;
+    if (localita && normalizeName(localita) !== normalizeName(prev.localita ?? "")) {
+      // Altra città: CAP e provincia di prima non valgono più.
+      next.localita = localita;
+      next.cap = null;
+      next.provincia = null;
+    }
+    if (cap) next.cap = cap;
+    // Un noleggio registrato in ritardo, con una data passata, non è l'ultimo.
+    if (input.dal && input.dal >= (prev.ultimoNoleggio ?? "")) {
+      next.ultimoNoleggio = input.dal;
+      next.ultimoContratto = input.contratto || prev.ultimoContratto;
+    }
+    if (idx < 0) {
+      await appendRow(TAB, toRow(next), HEADER);
+      return;
+    }
+    if (toRow(next).join("\u0000") === toRow(prev).join("\u0000")) return;
+    clients[idx] = next;
+    await saveClients(clients);
+  });
 }
 
 /**
  * Aggiunge (o toglie, con delta negativo) punti fedeltà al saldo di un
  * cliente, creandolo se non esiste ancora in anagrafica (es. committente di
  * una commessa mai noleggiante prima). Il saldo non scende mai sotto zero.
+ *
+ * Con `creaSeManca: false` (rettifica a mano da una scheda già aperta) un nome
+ * che non c'è più è un errore: la pagina è rimasta indietro rispetto a una
+ * rinomina, e creare la riga farebbe nascere un doppione.
  */
-export async function adjustClientPunti(nome: string, delta: number): Promise<ClientRecord[]> {
-  const trimmed = nome.trim();
+export async function adjustClientPunti(
+  nome: string,
+  delta: number,
+  { creaSeManca = true }: { creaSeManca?: boolean } = {}
+): Promise<ClientRecord[]> {
+  const trimmed = nome.trim().replace(/\s+/g, " ");
   if (!trimmed || !delta) return readClients();
-  const clients = await readClients();
-  const idx = clients.findIndex((c) => normalizeName(c.nome) === normalizeName(trimmed));
-  if (idx >= 0) {
+  return inFila(async () => {
+    const clients = await readClients();
+    const idx = findClientIndex(clients, trimmed);
+    if (idx < 0) {
+      if (!creaSeManca) trovaOErrore(clients, trimmed);
+      const nuovo = { ...EMPTY_CLIENT_TEMPLATE(trimmed), punti: Math.max(0, delta) };
+      await appendRow(TAB, toRow(nuovo), HEADER);
+      return [...clients, nuovo];
+    }
     clients[idx] = { ...clients[idx], punti: Math.max(0, clients[idx].punti + delta) };
-  } else {
-    clients.push({
-      nome: trimmed,
-      telefono: null,
-      ultimoContratto: null,
-      ultimoNoleggio: null,
-      cognome: null,
-      nomeProprio: null,
-      sesso: null,
-      indirizzo: null,
-      cap: null,
-      localita: null,
-      provincia: null,
-      cellulare: null,
-      email: null,
-      dataNascita: null,
-      luogoNascita: null,
-      fidelity: null,
-      categoria: null,
-      punti: Math.max(0, delta),
-      codiceFiscale: null,
-    });
-  }
-  await writeSheet(TAB, [HEADER, ...clients.map(toRow)]);
-  return clients;
+    await saveClients(clients);
+    return clients;
+  });
 }
 
 /**
  * Rimuove una riga dall'anagrafica (es. cliente creato per errore). Non
  * tocca dispositivi o storico: l'anagrafica è solo una vista di comodo,
  * la fonte di verità di un noleggio in corso resta il dispositivo stesso.
+ *
+ * Una riga sola: con due schede dal nome equivalente, eliminare il doppione
+ * non deve portarsi via anche quella buona.
  */
 export async function deleteClient(nome: string): Promise<ClientRecord[]> {
-  const clients = await readClients();
-  const remaining = clients.filter((c) => normalizeName(c.nome) !== normalizeName(nome));
-  if (remaining.length === clients.length) {
-    throw new Error(`Cliente "${nome}" non trovato`);
-  }
-  await writeSheet(TAB, [HEADER, ...remaining.map(toRow)]);
-  return remaining;
+  return inFila(async () => {
+    const clients = await readClients();
+    clients.splice(trovaOErrore(clients, nome), 1);
+    await saveClients(clients);
+    return clients;
+  });
 }
 
-/** Righe minime di un CSV, gestendo campi tra virgolette con virgole,
- * virgolette doppie escaped (""), e newline interne. Basta per il formato
- * esportato da fedelta.store, senza aggiungere una dipendenza per questo. */
-function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let inQuotes = false;
-  const src = text.replace(/^﻿/, "");
-  for (let i = 0; i < src.length; i++) {
-    const ch = src[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (src[i + 1] === '"') {
-          field += '"';
-          i++;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        field += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ",") {
-      row.push(field);
-      field = "";
-    } else if (ch === "\r") {
-      // ignorato, gestito da \n
-    } else if (ch === "\n") {
-      row.push(field);
-      rows.push(row);
-      row = [];
-      field = "";
-    } else {
-      field += ch;
-    }
-  }
-  if (field !== "" || row.length > 0) {
-    row.push(field);
-    rows.push(row);
-  }
-  return rows.filter((r) => r.some((f) => f.trim() !== ""));
+export interface ImportResult {
+  nuovi: number;
+  aggiornati: number;
+  /** Già in anagrafica, il file non aggiunge niente. */
+  invariati: number;
+  /** Righe senza un nome utilizzabile. */
+  scartati: number;
+  /** Nomi saltati perché, a parità di nome, tessera/CF/data di nascita dicono
+   * che è un'altra persona: mescolarli in una scheda sola farebbe più danni. */
+  omonimi: string[];
+  colonneIgnorate: string[];
+  totale: number;
 }
-
-const CSV_COLUMNS: Record<string, keyof ClientRecord | "cognomeENome"> = {
-  "cognome e nome": "cognomeENome",
-  categoria: "categoria",
-  cognome: "cognome",
-  nome: "nomeProprio",
-  fidelity: "fidelity",
-  email: "email",
-  indirizzo: "indirizzo",
-  cap: "cap",
-  "località": "localita",
-  provincia: "provincia",
-  telefono: "telefono",
-  cellulare: "cellulare",
-  "data di nascita": "dataNascita",
-};
 
 /**
- * Importa/aggiorna l'anagrafica da un export CSV (formato fedelta.store:
- * intestazioni it, virgolette doppie, UTF-8 con BOM). Abbina i clienti
- * esistenti per nome completo (case-insensitive, stesso criterio usato dai
- * noleggi): un cliente già noto viene arricchito con i campi anagrafica,
- * mai duplicato. Righe senza un nome utilizzabile vengono scartate.
+ * Importa/aggiorna l'anagrafica da un export CSV (vedi client-csv.ts per il
+ * formato). Abbina i clienti esistenti per nome completo (stesso criterio dei
+ * noleggi) o, se il nome qui è stato corretto, per numero di tessera: un
+ * cliente già noto viene arricchito, mai duplicato.
+ *
+ * Con `sovrascrivi` i dati del file vincono su quelli in scheda, altrimenti
+ * riempiono solo i campi vuoti. Con `anteprima` non scrive niente: conta e
+ * basta, così l'operatore vede cosa sta per succedere.
  */
 export async function importClientsCsv(
-  csvText: string
-): Promise<{ nuovi: number; aggiornati: number; scartati: number; totale: number }> {
-  const rows = parseCsv(csvText);
-  if (rows.length === 0) return { nuovi: 0, aggiornati: 0, scartati: 0, totale: 0 };
+  csvText: string,
+  { anteprima = false, sovrascrivi = false }: { anteprima?: boolean; sovrascrivi?: boolean } = {}
+): Promise<ImportResult> {
+  const { righe, scartati, colonneIgnorate, errore } = leggiCsvClienti(csvText);
+  if (errore) throw new ClientiError(errore);
 
-  const headerRow = rows[0].map((h) => h.trim().toLowerCase());
-  const colIndex: Partial<Record<keyof ClientRecord | "cognomeENome", number>> = {};
-  headerRow.forEach((h, i) => {
-    const key = CSV_COLUMNS[h];
-    if (key) colIndex[key] = i;
-  });
-
-  const clients = await readClients();
-  // Indice nome → posizione nell'elenco, non una mappa che sostituisce
-  // l'elenco: se due righe già presenti hanno nomi uguali a meno di
-  // maiuscole, riscrivere il foglio a partire dalla mappa ne cancellerebbe
-  // una senza dirlo. Qui l'elenco resta quello letto e si modifica solo la
-  // riga corrispondente.
-  const indexByName = new Map<string, number>();
-  clients.forEach((c, i) => {
-    const key = normalizeName(c.nome);
-    if (!indexByName.has(key)) indexByName.set(key, i);
-  });
-
-  let nuovi = 0;
-  let aggiornati = 0;
-  let scartati = 0;
-
-  for (const row of rows.slice(1)) {
-    const get = (key: keyof ClientRecord | "cognomeENome") => {
-      const idx = colIndex[key];
-      return idx == null ? "" : (row[idx] ?? "").trim();
+  const esegui = async (): Promise<ImportResult> => {
+    const clients = await readClients();
+    // Indice nome → posizione nell'elenco, non una mappa che sostituisce
+    // l'elenco: se due righe già presenti hanno nomi uguali a meno di
+    // maiuscole, riscrivere il foglio a partire dalla mappa ne cancellerebbe
+    // una senza dirlo. Qui l'elenco resta quello letto e si modifica solo la
+    // riga corrispondente.
+    const perNome = new Map<string, number>();
+    const perTessera = new Map<string, number>();
+    const indicizza = (c: ClientRecord, i: number) => {
+      const chiave = normalizeName(c.nome);
+      if (!perNome.has(chiave)) perNome.set(chiave, i);
+      if (c.fidelity && !perTessera.has(c.fidelity)) perTessera.set(c.fidelity, i);
     };
-    const cognome = get("cognome");
-    const nomeProprio = get("nomeProprio");
-    const cognomeENome = get("cognomeENome");
-    const nome = cognomeENome || [cognome, nomeProprio].filter(Boolean).join(" ");
-    // Riga modello/placeholder senza dati veri (es. "A A", ogni parola di
-    // una sola lettera): controllato sulle parole del nome effettivo, non
-    // solo su cognome/nomeProprio separati, così funziona anche con
-    // l'export a colonna unica "Cognome e Nome".
-    const nameWords = nome.trim().split(/\s+/).filter(Boolean);
-    const isPlaceholder = nameWords.length > 0 && nameWords.every((w) => w.length <= 1);
-    if (!nome.trim() || isPlaceholder) {
-      scartati++;
-      continue;
+    clients.forEach(indicizza);
+    const giaPresenti = clients.length;
+
+    /** Tessera con cui ogni cliente è comparso in QUESTO file. */
+    const tesseraNelFile = new Map<number, string>();
+    const aggiornati = new Set<number>();
+    const visti = new Set<number>();
+    const omonimi: string[] = [];
+
+    for (const riga of righe) {
+      const { nome, fidelity, ...campi } = riga;
+      const anagrafica = pulisciAnagrafica(campi);
+      const idx = perNome.get(normalizeName(nome)) ?? (fidelity ? perTessera.get(fidelity) : undefined);
+      if (idx == null) {
+        const nuovo: ClientRecord = { ...EMPTY_CLIENT_TEMPLATE(pulisciNome(nome)), ...anagrafica, fidelity: fidelity || null };
+        clients.push(nuovo);
+        indicizza(nuovo, clients.length - 1);
+        if (fidelity) tesseraNelFile.set(clients.length - 1, fidelity);
+        continue;
+      }
+
+      const prev = clients[idx];
+      const diverso = (a: string | null | undefined, b: string | null | undefined) => Boolean(a && b && a !== b);
+      if (
+        diverso(fidelity, tesseraNelFile.get(idx)) ||
+        diverso(anagrafica.codiceFiscale, prev.codiceFiscale) ||
+        diverso(parseDataIso(anagrafica.dataNascita), parseDataIso(prev.dataNascita))
+      ) {
+        omonimi.push(nome);
+        continue;
+      }
+      if (fidelity) tesseraNelFile.set(idx, fidelity);
+      visti.add(idx);
+
+      const next: ClientRecord = { ...prev };
+      for (const [campo, valore] of Object.entries(anagrafica) as [keyof AnagraficaPatch, string | null][]) {
+        if (valore && (sovrascrivi || !prev[campo])) next[campo] = valore;
+      }
+      // La tessera già assegnata vince sempre su quella del file: se il
+      // numero è stato emesso da qui è anche già scritto sulla tessera fisica
+      // in mano al cliente.
+      next.fidelity = prev.fidelity || fidelity || null;
+      if (toRow(next).join("\u0000") !== toRow(prev).join("\u0000")) {
+        clients[idx] = next;
+        aggiornati.add(idx);
+      }
     }
 
-    const key = normalizeName(nome);
-    const prevIdx = indexByName.get(key);
-    const prev = prevIdx == null ? null : clients[prevIdx];
-    const next: ClientRecord = {
-      nome: prev?.nome || nome,
-      telefono: get("telefono") || prev?.telefono || null,
-      ultimoContratto: prev?.ultimoContratto ?? null,
-      ultimoNoleggio: prev?.ultimoNoleggio ?? null,
-      cognome: cognome || prev?.cognome || null,
-      nomeProprio: nomeProprio || prev?.nomeProprio || null,
-      sesso: prev?.sesso ?? null,
-      indirizzo: get("indirizzo") || prev?.indirizzo || null,
-      cap: get("cap") || prev?.cap || null,
-      localita: get("localita") || prev?.localita || null,
-      provincia: get("provincia") || prev?.provincia || null,
-      cellulare: get("cellulare") || prev?.cellulare || null,
-      email: get("email") || prev?.email || null,
-      dataNascita: get("dataNascita") || prev?.dataNascita || null,
-      luogoNascita: prev?.luogoNascita ?? null,
-      // La tessera già assegnata vince su quella del file: se il numero è
-      // stato emesso da qui è anche già scritto sulla tessera fisica in mano
-      // al cliente, e sovrascriverlo con quello del vecchio gestionale la
-      // renderebbe irriconoscibile.
-      fidelity: prev?.fidelity || get("fidelity") || null,
-      categoria: get("categoria") || prev?.categoria || null,
-      punti: prev?.punti ?? 0,
-      codiceFiscale: prev?.codiceFiscale ?? null,
+    const nuovi = clients.length - giaPresenti;
+    const aggiornatiPrima = [...aggiornati].filter((i) => i < giaPresenti).length;
+    if (!anteprima && (nuovi > 0 || aggiornati.size > 0)) await saveClients(clients);
+    return {
+      nuovi,
+      aggiornati: aggiornatiPrima,
+      invariati: [...visti].filter((i) => i < giaPresenti).length - aggiornatiPrima,
+      scartati,
+      omonimi,
+      colonneIgnorate,
+      totale: clients.length,
     };
-
-    if (prevIdx != null) {
-      clients[prevIdx] = next;
-      aggiornati++;
-    } else {
-      indexByName.set(key, clients.length);
-      clients.push(next);
-      nuovi++;
-    }
-  }
-
-  await writeSheet(TAB, [HEADER, ...clients.map(toRow)]);
-  return { nuovi, aggiornati, scartati, totale: clients.length };
+  };
+  return anteprima ? esegui() : inFila(esegui);
 }

@@ -42,10 +42,10 @@ export interface CommessaRecord {
 }
 
 export const COMMESSA_STATUS_LABEL: Record<CommessaRecord["stato"], string> = {
-  in_lavorazione: "In lavorazione",
-  // Il valore interno resta "pronta" (dati già salvati nel foglio, vedi
-  // commesse.ts): cambia solo l'etichetta mostrata, da "merce arrivata" a
-  // "cliente avvisato" — è quello il passaggio che conta per chi lavora al banco.
+  // I valori interni restano "in_lavorazione" e "pronta" (dati già salvati
+  // nel foglio, vedi commesse.ts): cambiano solo le etichette mostrate, che
+  // seguono le tre tappe Ordinata → Avvisata → Ritirata ovunque.
+  in_lavorazione: "Ordinata",
   pronta: "Avvisata",
   ritirata: "Ritirata",
 };

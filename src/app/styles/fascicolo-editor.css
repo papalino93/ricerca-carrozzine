@@ -1,0 +1,725 @@
+/* Editor della fascicolazione plantare (/admin/fascicoli/[numero]).
+   Colori, pannelli e pulsanti vengono da globals.css: qui solo ciò che è
+   specifico di questa pagina, sempre sotto .fe o con prefisso fe-. */
+
+.fe {
+  /* Altezza della barra fissa: i campi raggiunti con Tab non ci finiscono sotto. */
+  --fe-barra: 124px;
+}
+
+.fe-testata {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.fe-testata h1 {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.fe-numero {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.fe-testata-stato {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ---------- barra fissa: salvataggio, stampa, sezioni ---------- */
+
+.fe-barra {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin: 0 -32px 16px;
+  padding: 10px 32px 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+.fe-barra-azioni {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.fe-barra-azioni .btn {
+  white-space: nowrap;
+}
+
+.fe-salvataggio {
+  margin-right: auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.fe-salvataggio .status-dot {
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+
+.fe-salvataggio.ok {
+  color: var(--ok-fg);
+}
+
+.fe-salvataggio.attesa {
+  color: var(--rent-fg);
+}
+
+.fe-salvataggio.errore {
+  color: var(--broken-fg);
+}
+
+.fe-attenzione {
+  color: var(--clean-fg);
+  font-weight: 600;
+}
+
+.fe-schede {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  margin-top: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.fe-schede::-webkit-scrollbar {
+  display: none;
+}
+
+.fe-schede button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+  min-height: 46px;
+  padding: 0 11px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--ink-soft);
+  font: 600 13.5px var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fe-schede button:hover {
+  color: var(--ink);
+}
+
+.fe-schede button[aria-selected="true"] {
+  color: var(--accent-ink);
+  border-bottom-color: var(--accent);
+}
+
+.fe-schede button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: 8px;
+}
+
+.fe-segno {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid #8b998d;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.fatta .fe-segno {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+/* ---------- menu stampa ---------- */
+
+.fe-stampa {
+  position: relative;
+}
+
+.fe-stampa-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  width: min(370px, calc(100vw - 32px));
+  max-height: calc(100dvh - 90px);
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 16px 34px -14px rgba(23, 48, 27, 0.45);
+}
+
+.fe-stampa-menu button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ink);
+  font: 13px/1.35 var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fe-stampa-menu button strong {
+  font-size: 14px;
+}
+
+.fe-stampa-menu button > span:not(.fe-attenzione) {
+  color: var(--ink-soft);
+}
+
+.fe-stampa-menu button:hover,
+.fe-stampa-menu button:focus-visible {
+  outline: none;
+  background: var(--accent-bg);
+}
+
+/* ---------- avvisi ---------- */
+
+.fe-avviso {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.fe-avviso > span {
+  flex: 1 1 260px;
+}
+
+/* ---------- sezione ---------- */
+
+.fe-pannello {
+  scroll-margin-top: var(--fe-barra);
+}
+
+.fe-pannello :is(input, textarea, button) {
+  scroll-margin: calc(var(--fe-barra) + 30px) 0 20px;
+}
+
+.fe-sezione-testa {
+  margin: 0 2px 12px;
+}
+
+.fe-sezione-testa h2 {
+  margin: 0;
+  font-family: var(--heading);
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.fe-sezione-testa p {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.fe-gruppo {
+  margin-bottom: 14px;
+  padding: 18px 20px 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+
+.fe-gruppo-testa {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  margin-bottom: 10px;
+}
+
+.fe-gruppo-testa h3 {
+  margin: 0;
+  font-family: var(--heading);
+  font-size: 15.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.fe-intro {
+  margin: -6px 0 14px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.fe-link {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.fe-gruppo .form-grid {
+  gap: 4px 16px;
+}
+
+.fe-campo.largo {
+  grid-column: 1 / -1;
+}
+
+.fe-campo textarea {
+  resize: vertical;
+  min-height: 66px;
+  line-height: 1.45;
+}
+
+.fe-coppia {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.fe-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.fe-campo [aria-invalid="true"] {
+  border-color: var(--broken-fg);
+}
+
+.fe-errore {
+  margin: 5px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--broken-fg);
+}
+
+.fe-data {
+  display: flex;
+  gap: 8px;
+}
+
+.fe-data input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Scelta rapida: "Oggi", "+2 mesi", "Copia dal sinistro"… */
+.fe-rapido {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  font: 600 13px var(--sans);
+  cursor: pointer;
+}
+
+.fe-rapido:hover {
+  border-color: var(--accent);
+}
+
+.fe-rapido:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.fe-rapido:focus-visible,
+.fe-opzione:focus-visible,
+.fe-rimuovi:focus-visible,
+.fe-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.fe-suggerimenti {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fe-spunta {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 9px 0;
+  font-size: 14.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.fe-spunta input {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* Campi che compaiono solo dopo una spunta: rientrati sotto di lei. */
+.fe-dettaglio {
+  margin: 4px 0 8px 9px;
+  padding-left: 21px;
+  border-left: 2px solid var(--line);
+}
+
+.fe-scelta {
+  margin-bottom: 14px;
+}
+
+.fe-opzioni {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fe-opzione {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid #c9d3c8;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 600 13.5px var(--sans);
+  cursor: pointer;
+}
+
+.fe-opzione.dito {
+  min-width: 44px;
+  padding: 0 8px;
+}
+
+.fe-opzione:hover {
+  background: var(--accent-bg);
+}
+
+.fe-opzione[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.fe-piedi {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.fe-anagrafica-salva {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--clean-line);
+  border-radius: 12px;
+  background: var(--clean-bg);
+  color: var(--clean-fg);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+/* ---------- allegati ---------- */
+
+.fe-allegati {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 14px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.fe-allegati li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fe-allegati a {
+  width: 100%;
+  border-radius: 10px;
+}
+
+.fe-allegati img,
+.fe-allegato-pdf {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  object-fit: contain;
+  color: var(--ink-soft);
+  font-weight: 700;
+}
+
+.fe-allegato-nome {
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.fe-rimuovi {
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--broken-fg);
+  font: 600 13px var(--sans);
+  cursor: pointer;
+}
+
+.fe-rimuovi:hover {
+  text-decoration: underline;
+}
+
+.fe-allega {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.fe-allega .field {
+  flex: 1 1 220px;
+  max-width: 380px;
+  margin: 0;
+}
+
+.fe-file {
+  position: relative;
+}
+
+/* Invisibile ma raggiungibile con la tastiera (display:none lo escludeva). */
+.fe-file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.fe-file input::file-selector-button {
+  cursor: pointer;
+}
+
+.fe-file:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.fe-file.occupato {
+  opacity: 0.6;
+}
+
+/* ---------- produzione ---------- */
+
+.fe-tutte {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.fe-tutte .field {
+  flex: 0 1 300px;
+  margin: 0;
+}
+
+.fe-fasi,
+.fe-visite {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fe-fasi li {
+  display: grid;
+  grid-template-columns: 1fr minmax(180px, 34%);
+  align-items: start;
+  gap: 4px 16px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.fe-fasi strong {
+  font-weight: 600;
+}
+
+.fe-fasi small {
+  display: block;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.fe-fase-dati {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.fe-fase-operatore {
+  margin: 0;
+}
+
+.fe-fase-dati input,
+.field.fe-fase-operatore input {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 14px var(--sans);
+}
+
+.fe-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---------- visite ---------- */
+
+.fe-visite li {
+  display: grid;
+  grid-template-columns: minmax(200px, 30%) 1fr;
+  gap: 0 16px;
+  margin-bottom: 12px;
+  padding: 12px 14px 2px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.fe-visita-testa {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+/* ---------- piede della pagina ---------- */
+
+.fe-passi {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 4px 0 20px;
+}
+
+.fe-stampe {
+  margin-bottom: 14px;
+  font-size: 13.5px;
+}
+
+.fe-stampe summary {
+  padding: 10px 0;
+  font-weight: 600;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.fe-stampe ul {
+  margin: 0;
+  padding: 0 0 6px 18px;
+}
+
+.fe-stampe li {
+  padding: 4px 0;
+}
+
+.fe-stampe .fe-link {
+  margin-left: 8px;
+}
+
+.fe-nascosto {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .fe-opzione,
+  .fe-rapido,
+  .fe-rimuovi {
+    min-height: 44px;
+  }
+
+  .fe-fase-dati input,
+  .field.fe-fase-operatore input {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 720px) {
+  .fe-barra {
+    margin: 0 -16px 14px;
+    padding: 8px 16px 0;
+  }
+
+  .fe-solo-largo {
+    display: none;
+  }
+
+  .fe-barra-azioni .btn {
+    padding-inline: 13px;
+  }
+
+  .fe-gruppo {
+    padding: 14px 14px 16px;
+  }
+
+  .fe-piedi {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .fe-fasi li,
+  .fe-visite li {
+    grid-template-columns: 1fr;
+  }
+
+  .fe-fase-dati {
+    padding: 0 0 8px 31px;
+  }
+
+  .fe-passi .btn {
+    flex: 1 1 0;
+    padding-inline: 10px;
+  }
+}

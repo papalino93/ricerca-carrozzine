@@ -25,7 +25,7 @@ export const STATUS_LABEL: Record<DeviceStatus, string> = Object.fromEntries(
 export const STATUS_COLOR: Record<DeviceStatus, string> = {
   disponibile: "#1F7A3D",
   noleggiato: "#2F5A8A",
-  da_pulire: "#B4590A",
+  da_pulire: "#A34F06",
   guasto: "#B23325",
   da_verificare: "#6B4E93",
 };
@@ -109,6 +109,50 @@ export interface Device {
    * alle statistiche annuali, separata da `archiviato` perché quel campo da
    * solo non dice IN QUALE anno è avvenuta la vendita. */
   dataArchiviazione: string | null;
+}
+
+/** Dispositivo come viaggia nelle risposte "leggere" dell'API (?foto=no):
+ * senza l'immagine, ma con una sigla che cambia quando la foto cambia. */
+export type DeviceLeggero = Device & { siglaFoto?: string | null };
+
+/**
+ * Sigla breve di una foto, uguale su server e browser. Le immagini vivono
+ * nella riga del dispositivo (~40.000 caratteri l'una): rimandarle tutte a
+ * ogni aggiornamento automatico, una volta al minuto per ogni scheda aperta,
+ * significava megabyte ogni volta e, con un centinaio di foto, superare i
+ * 4,5 MB che il server può rispondere.
+ */
+export function siglaFoto(foto: string | null): string | null {
+  if (!foto) return null;
+  let h = 5381;
+  for (let i = 0; i < foto.length; i++) h = ((h * 33) ^ foto.charCodeAt(i)) >>> 0;
+  return `${foto.length.toString(36)}-${h.toString(36)}`;
+}
+
+/**
+ * Rimette nelle schede appena arrivate le foto già presenti a schermo.
+ * `mancanti` dice se almeno una foto è nuova o cambiata e va riscaricata.
+ */
+export function ricongiungiFoto(
+  attuali: Device[],
+  arrivati: DeviceLeggero[]
+): { devices: Device[]; mancanti: boolean } {
+  const note = new Map(attuali.map((d) => [d.codice, d.foto]));
+  let mancanti = false;
+  const devices = arrivati.map(({ siglaFoto: sigla, ...d }) => {
+    if (d.foto || !sigla) return d;
+    const foto = note.get(d.codice) ?? null;
+    if (siglaFoto(foto) !== sigla) mancanti = true;
+    return { ...d, foto };
+  });
+  return { devices, mancanti };
+}
+
+/** L'immagine solo se è davvero un'immagine incorporata: un indirizzo
+ * incollato a mano nella cella "Foto" non deve far partire richieste verso
+ * siti esterni dal computer del negozio. */
+export function fotoSicura(foto: string | null): string | null {
+  return foto && /^data:image\/(jpeg|png|webp|gif);base64,/i.test(foto) ? foto : null;
 }
 
 /* Qui viveva toPublicDevice, che nella pagina di ricerca azzerava telefono,

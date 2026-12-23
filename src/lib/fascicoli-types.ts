@@ -1,3 +1,5 @@
+import { todayIso } from "./dates";
+
 // Tipi e costanti condivisi tra server (fascicoli.ts) e client (i componenti
 // dell'editor): niente "server-only" qui, stesso motivo di commesse-types.ts
 // e device-types.ts — deve restare importabile dai componenti client.
@@ -37,7 +39,7 @@ export const FASCICOLO_STATO_LABEL: Record<FascicoloStato, string> = Object.from
 // Colori coerenti con lo stesso semaforo già usato per i dispositivi
 // (STATUS_COLOR in device-types.ts): verde=fatto, blu=in corso, ecc.
 export const FASCICOLO_STATO_COLOR: Record<FascicoloStato, string> = {
-  bozza: "#B4590A",
+  bozza: "#A34F06",
   in_lavorazione: "#2F5A8A",
   completo: "#1F7A3D",
   prodotto: "#6B4E93",
@@ -404,22 +406,22 @@ export type SezioneFascicolo =
   | "consegna"
   | "controlli";
 
-export const SEZIONI_FASCICOLO: { key: SezioneFascicolo; label: string }[] = [
-  { key: "anagrafica", label: "Anagrafica" },
-  { key: "privacy", label: "Privacy e consensi" },
-  { key: "anamnesi", label: "Anamnesi" },
-  { key: "esamePiede", label: "Esame del piede" },
-  { key: "prescrizione", label: "Prescrizione" },
-  { key: "produzione", label: "Produzione" },
-  { key: "consegna", label: "Consegna" },
-  { key: "controlli", label: "Visite di controllo" },
+export const SEZIONI_FASCICOLO: { key: SezioneFascicolo; label: string; daCompilare: string }[] = [
+  { key: "anagrafica", label: "Anagrafica", daCompilare: "il nome del cliente" },
+  { key: "privacy", label: "Privacy e consensi", daCompilare: "il consenso al trattamento dei dati" },
+  { key: "anamnesi", label: "Anamnesi", daCompilare: "l'altezza" },
+  { key: "esamePiede", label: "Esame del piede", daCompilare: "il motivo della visita" },
+  { key: "prescrizione", label: "Prescrizione", daCompilare: "materiale e importo" },
+  { key: "produzione", label: "Produzione", daCompilare: "la data di inizio lavori" },
+  { key: "consegna", label: "Consegna", daCompilare: "la data di prova/consegna" },
+  { key: "controlli", label: "Visite di controllo", daCompilare: "almeno una visita" },
 ];
 
 /**
- * Completamento di ogni sezione, per l'indicatore "Anagrafica ✅ / Anamnesi
- * 🟡 / Esame ⬜" richiesto dal flusso operatore. Euristica volutamente
- * semplice (un campo chiave per sezione, non "tutti i campi obbligatori"):
- * il fascicolo deve poter essere salvato incompleto in ogni momento, questo
+ * Completamento di ogni sezione, per l'indicatore sulle schede dell'editor.
+ * Euristica volutamente semplice (un campo chiave per sezione, vedi
+ * "daCompilare" qui sopra, non "tutti i campi obbligatori"): la
+ * fascicolazione deve poter essere salvata incompleta in ogni momento, questo
  * indicatore è una guida per l'operatore, non un blocco.
  */
 export function calcolaCompletamento(f: Pick<FascicoloRecord, "clienteNome" | "contenuto">): Record<SezioneFascicolo, boolean> {
@@ -435,37 +437,52 @@ export function calcolaCompletamento(f: Pick<FascicoloRecord, "clienteNome" | "c
     prescrizione: Boolean(c.prescrizione.descrizioneMateriale?.trim() && c.prescrizione.importo != null),
     produzione: Boolean(c.produzione.dataInizioLavori),
     // "dataConsegnaEffettiva" non si compila più da interfaccia (tolta su
-    // richiesta, era ridondante con questa): la data di consegna prevista
-    // resta il segnale che la sezione consegna è stata compilata.
-    consegna: Boolean(c.consegna.dataConsegnaPrevista),
+    // richiesta), ma le fascicolazioni più vecchie possono averla.
+    consegna: Boolean(c.consegna.dataConsegnaPrevista || c.consegna.dataConsegnaEffettiva),
     controlli: c.consegna.visiteControllo.length > 0,
   };
 }
 
+/** true quando la consegna è avvenuta davvero: la data di prova/consegna è
+ * arrivata. Una data ancora futura è un appuntamento, non una consegna —
+ * altrimenti segnarla al primo incontro farebbe risultare "Consegnata" (e
+ * quindi conclusa) una fascicolazione ancora tutta da produrre. */
+function consegnaAvvenuta(consegna: ConsegnaData): boolean {
+  if (consegna.dataConsegnaEffettiva) return true;
+  return Boolean(consegna.dataConsegnaPrevista && consegna.dataConsegnaPrevista <= todayIso());
+}
+
 /**
- * Stato "attivo" del fascicolo (tutti tranne "archiviato", l'unica
- * decisione manuale — vedi sotto), derivato dai dati realmente compilati
- * invece che scelto a mano: prima lo stato era un menu libero senza alcun
- * legame con anamnesi/prescrizione/produzione/consegna, quindi poteva
- * restare "Bozza" su un fascicolo già consegnato, o "Consegnato" senza che
- * nessuna data di consegna fosse mai stata inserita — bastava dimenticarsi
- * di aggiornarlo. Le soglie ricalcano lo stesso indicatore di completamento
- * per sezione già mostrato nell'editor (calcolaCompletamento), così le due
- * cose raccontano sempre la stessa storia invece di poter contraddirsi.
- * "Archiviato" resta invece una scelta esplicita dell'operatore (vedi
- * updateFascicolo in fascicoli.ts): non è implicito in nessun dato, un
- * fascicolo può restare "Consegnato" per anni senza mai essere archiviato,
- * o essere archiviato anche se abbandonato a metà.
+ * Stato "attivo" della fascicolazione (tutti tranne "archiviato", l'unica
+ * decisione manuale dell'operatore: vedi updateFascicolo in fascicoli.ts),
+ * derivato dai dati realmente compilati invece che scelto a mano: un menu
+ * libero restava "Bozza" su un lavoro già consegnato, bastava dimenticarsi di
+ * aggiornarlo.
  */
 export function deriveStatoAttivo(
   f: Pick<FascicoloRecord, "clienteNome" | "contenuto">
 ): Exclude<FascicoloStato, "archiviato"> {
-  const done = calcolaCompletamento(f);
-  if (done.consegna) return "consegnato";
+  if (consegnaAvvenuta(f.contenuto.consegna)) return "consegnato";
   if (f.contenuto.produzione.controlloFinale != null) return "prodotto";
+  const done = calcolaCompletamento(f);
   if (done.anamnesi && done.esamePiede && done.prescrizione) return "completo";
-  if (done.anamnesi || done.esamePiede || done.prescrizione || f.contenuto.produzione.dataInizioLavori) {
-    return "in_lavorazione";
-  }
+  if (done.anamnesi || done.esamePiede || done.prescrizione || done.produzione) return "in_lavorazione";
   return "bozza";
+}
+
+/** Fornitore fisso all'inizio di ogni matricola ASL: identifica Medical Center. */
+const CODICE_MEDICAL_CENTER = "221";
+
+/**
+ * Matricola ASL completa: "221" + progressivo + numero di autorizzazione così
+ * come scritto in Prescrizione + data di autorizzazione in gg.mm.aaaa.
+ * Esempio reale: "221.5230.16/6203.64983.19.10.2026". Torna null se manca
+ * uno dei pezzi. Condivisa col client, che la usa per accorgersi quando la
+ * matricola salvata non corrisponde più all'autorizzazione corretta dopo.
+ */
+export function componiMatricolaAsl(progressivo: string | null, prescrizione: PrescrizioneData): string | null {
+  const autorizzazione = prescrizione.autorizzazioneAslNumero?.trim();
+  const [anno, mese, giorno] = (prescrizione.dataAutorizzazioneAsl ?? "").split("-");
+  if (!progressivo || !autorizzazione || !anno || !mese || !giorno) return null;
+  return `${CODICE_MEDICAL_CENTER}.${progressivo}.${autorizzazione}.${giorno}.${mese}.${anno}`;
 }

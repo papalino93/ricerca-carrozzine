@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 export interface AutocompleteOption {
   value: string;
@@ -21,6 +21,25 @@ interface AutocompleteInputProps {
   id?: string;
   maxSuggestions?: number;
   disabled?: boolean;
+  /** Nome del campo per i lettori di schermo, dove non c'è una <label>
+   * collegata tramite id. */
+  ariaLabel?: string;
+}
+
+/** "Niccolò" e "niccolo" sono lo stesso nome per chi scrive di fretta. */
+function normalize(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .trim();
+}
+
+/** Tutte le parole scritte, in qualunque ordine: in anagrafica c'è "Rossi
+ * Mario", ma al banco si digita altrettanto spesso "mario rossi". */
+function matches(option: AutocompleteOption, words: string[]): boolean {
+  const haystack = normalize(`${option.value} ${option.sublabel ?? ""}`);
+  return words.every((word) => haystack.includes(word));
 }
 
 /**
@@ -40,18 +59,19 @@ export function AutocompleteInput({
   id,
   maxSuggestions = 8,
   disabled,
+  ariaLabel,
 }: AutocompleteInputProps) {
+  const listId = useId();
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const q = value.trim().toLowerCase();
-  const suggestions = disabled
-    ? []
-    : q
-      ? options
-          .filter((o) => o.value.toLowerCase().includes(q) || o.sublabel?.toLowerCase().includes(q))
-          .slice(0, maxSuggestions)
+  const words = normalize(value).split(/\s+/).filter(Boolean);
+  // Calcolati solo a menu aperto: l'anagrafica può avere migliaia di voci e
+  // il campo si ridisegna a ogni tasto premuto in tutto il modulo.
+  const suggestions =
+    open && !disabled && words.length > 0
+      ? options.filter((o) => matches(o, words)).slice(0, maxSuggestions)
       : [];
 
   useEffect(() => {
@@ -70,13 +90,27 @@ export function AutocompleteInput({
     setOpen(false);
   }
 
-  const showMenu = open && suggestions.length > 0;
+  const showMenu = suggestions.length > 0;
+  // L'elenco può accorciarsi (dati aggiornati) mentre si sta scorrendo.
+  const current = Math.min(highlight, suggestions.length - 1);
+
+  // Con le frecce la voce evidenziata può uscire dalla parte visibile.
+  useEffect(() => {
+    if (!showMenu) return;
+    document.getElementById(`${listId}-${current}`)?.scrollIntoView({ block: "nearest" });
+  }, [showMenu, current, listId]);
 
   return (
     <div className="autocomplete" ref={containerRef}>
       <input
         id={id}
         value={value}
+        role="combobox"
+        aria-label={ariaLabel}
+        aria-autocomplete="list"
+        aria-expanded={showMenu}
+        aria-controls={showMenu ? listId : undefined}
+        aria-activedescendant={showMenu ? `${listId}-${current}` : undefined}
         onChange={(e) => {
           onChange(e.target.value);
           setOpen(true);
@@ -93,16 +127,18 @@ export function AutocompleteInput({
           if (!showMenu) return;
           if (e.key === "ArrowDown") {
             e.preventDefault();
-            setHighlight((h) => Math.min(h + 1, suggestions.length - 1));
+            setHighlight(Math.min(current + 1, suggestions.length - 1));
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
-            setHighlight((h) => Math.max(h - 1, 0));
+            setHighlight(Math.max(current - 1, 0));
           } else if (e.key === "Enter") {
-            if (suggestions[highlight]) {
-              e.preventDefault();
-              selectOption(suggestions[highlight]);
-            }
+            e.preventDefault();
+            selectOption(suggestions[current]);
           } else if (e.key === "Escape") {
+            // preventDefault: dentro una finestra Esc chiude solo il menu,
+            // non l'intera scheda con quello che si sta scrivendo (vedi
+            // useModalA11y).
+            e.preventDefault();
             setOpen(false);
           }
         }}
@@ -112,12 +148,17 @@ export function AutocompleteInput({
         disabled={disabled}
       />
       {showMenu ? (
-        <ul className="autocomplete-menu">
+        <ul className="autocomplete-menu" id={listId} role="listbox" aria-label="Suggerimenti">
           {suggestions.map((o, i) => (
-            <li key={o.value}>
+            // L'indice nella chiave: due omonimi hanno lo stesso "value".
+            <li key={`${i}-${o.value}`} role="presentation">
               <button
                 type="button"
-                className={`autocomplete-option ${i === highlight ? "active" : ""}`}
+                id={`${listId}-${i}`}
+                role="option"
+                aria-selected={i === current}
+                tabIndex={-1}
+                className={`autocomplete-option ${i === current ? "active" : ""}`}
                 // onMouseDown, non onClick: previene il blur dell'input (che
                 // chiuderebbe il menu) PRIMA che il click venga registrato.
                 onMouseDown={(e) => e.preventDefault()}

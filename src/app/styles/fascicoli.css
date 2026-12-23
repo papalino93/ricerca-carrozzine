@@ -1,0 +1,626 @@
+/* Fascicolazioni: pagina principale, archivio, nuova fascicolazione.
+   (L'editor ha i suoi stili.) Tutte le classi iniziano con "fasc-". */
+
+.fasc-azioni {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.fasc-azioni .btn,
+.page-header .btn {
+  text-decoration: none;
+}
+
+.fasc-indietro {
+  display: inline-block;
+  padding: 6px 0;
+  margin-bottom: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  text-decoration: none;
+}
+
+.fasc-indietro:hover {
+  color: var(--accent-ink);
+  text-decoration: underline;
+}
+
+.fasc-errore {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fasc-errore .btn {
+  flex-shrink: 0;
+}
+
+/* ---------- Riquadri con i numeri ---------- */
+.fasc-tiles {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.fasc-tiles-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 0;
+}
+
+.fasc-tile {
+  text-decoration: none;
+}
+
+/* Le parole lunghe si spezzavano a metà ("COMPLETAT E") sul telefono. */
+.fasc-tile .stat-label {
+  overflow-wrap: normal;
+  letter-spacing: 0.01em;
+}
+
+@media (max-width: 980px) {
+  .fasc-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  .fasc-tile {
+    padding: 12px 4px;
+  }
+
+  .fasc-tile .stat-label {
+    text-transform: none;
+    font-size: 12px;
+    letter-spacing: 0;
+  }
+}
+
+/* ---------- Pannelli ed elenchi ---------- */
+.fasc-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.panel .fasc-panel-head h2 {
+  margin: 0;
+}
+
+.fasc-anno {
+  margin: 0;
+  min-width: 110px;
+}
+
+.fasc-colonne {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.fasc-colonne > .panel {
+  min-width: 0;
+}
+
+@media (max-width: 1100px) {
+  .fasc-colonne {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
+
+.fasc-riga {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  font: inherit;
+  text-align: left;
+}
+
+.fasc-riga:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.fasc-riga-testo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.fasc-riga-meta {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.fasc-riga > .pill,
+.fasc-riga > .fasc-riga-meta {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Sul telefono l'etichetta di stato sta accanto al nome e il resto del
+   testo usa tutta la larghezza, invece di stringersi in mezza riga. */
+@media (max-width: 560px) {
+  .fasc-riga {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 10px;
+  }
+
+  .fasc-riga > .fasc-riga-testo {
+    display: contents;
+  }
+
+  .fasc-riga-testo > strong {
+    grid-area: 1 / 1;
+    font-size: 15px;
+    overflow-wrap: anywhere;
+  }
+
+  .fasc-riga-testo > .fasc-riga-meta {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+
+  .fasc-riga > :not(.fasc-riga-testo) {
+    grid-area: 1 / 2;
+    align-self: start;
+  }
+}
+
+.fasc-num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fasc-mancanti {
+  display: block;
+  color: var(--clean-fg);
+}
+
+.fasc-riga-piu {
+  font-size: 20px;
+  line-height: 1;
+  color: var(--accent);
+}
+
+.fasc-gruppo {
+  margin: 16px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.fasc-link {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 8px 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.fasc-link:hover {
+  text-decoration: underline;
+}
+
+.fasc-vuoto {
+  margin: 14px 0 0;
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.fasc-vuoto p {
+  margin: 0 0 10px;
+}
+
+.fasc-vuoto .btn {
+  display: inline-block;
+  text-decoration: none;
+}
+
+.fasc-avviso {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--clean-fg);
+}
+
+/* ---------- Archivio ---------- */
+.fasc-stati {
+  margin-top: 12px;
+}
+
+.fasc-chip-n {
+  margin-left: 3px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.fasc-filtri {
+  display: grid;
+  grid-template-columns: 0.8fr 0.9fr 1.3fr 1.1fr 1.1fr;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.fasc-filtri .field {
+  margin: 0;
+  min-width: 0;
+}
+
+.fasc-barra {
+  display: none;
+}
+
+.fasc-vuoto-azioni {
+  margin-top: 14px;
+}
+
+.fasc-th {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 0;
+}
+
+.fasc-th:hover {
+  color: var(--ink);
+}
+
+.fasc-th:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.fasc-th-freccia {
+  opacity: 0.45;
+}
+
+th[aria-sort] .fasc-th {
+  color: var(--ink);
+}
+
+th[aria-sort] .fasc-th-freccia {
+  opacity: 1;
+}
+
+.fasc-tabella td.fasc-c-cliente {
+  white-space: normal;
+  min-width: 170px;
+}
+
+.fasc-nome {
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.fasc-nome:hover {
+  text-decoration: underline;
+}
+
+.fasc-asl {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--rent-fg);
+}
+
+.fasc-altre {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+@media (max-width: 1000px) {
+  .fasc-filtri {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .fasc-barra {
+    display: flex;
+    gap: 10px;
+    margin-top: 14px;
+  }
+
+  .fasc-barra .btn {
+    flex-shrink: 0;
+  }
+
+  .fasc-ordina {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .fasc-filtri {
+    display: none;
+  }
+
+  .fasc-filtri.aperti {
+    display: grid;
+  }
+
+  .fasc-filtri .field:nth-child(3) {
+    grid-column: 1 / -1;
+  }
+
+  /* Una scheda per riga al posto di una tabella da scorrere di lato. */
+  .fasc-tabella,
+  .fasc-tabella tbody {
+    display: block;
+  }
+
+  .fasc-tabella thead {
+    display: none;
+  }
+
+  .fasc-tabella tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "cliente stato"
+      "numero numero"
+      "creata modificata";
+    gap: 6px 12px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .fasc-tabella tbody tr:first-child {
+    padding-top: 0;
+  }
+
+  .fasc-tabella tbody tr:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+
+  table.admin-table.fasc-tabella td {
+    padding: 0;
+    border: 0;
+    white-space: normal;
+  }
+
+  .fasc-c-cliente {
+    grid-area: cliente;
+  }
+
+  .fasc-c-cliente .meta {
+    overflow-wrap: anywhere;
+  }
+
+  .fasc-c-stato {
+    grid-area: stato;
+  }
+
+  table.admin-table.fasc-tabella td.fasc-c-stato,
+  table.admin-table.fasc-tabella td.fasc-c-data + td.fasc-c-data {
+    text-align: right;
+  }
+
+  .fasc-c-numero {
+    grid-area: numero;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 10px;
+  }
+
+  .fasc-c-data {
+    color: var(--ink-soft);
+  }
+
+  .fasc-c-data::before {
+    content: attr(data-label) " ";
+  }
+
+  .fasc-c-operatore {
+    display: none;
+  }
+
+  .fasc-nome {
+    display: inline-block;
+    padding: 2px 0;
+    font-size: 15px;
+  }
+}
+
+/* ---------- Nuova fascicolazione ---------- */
+.fasc-cliente {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.fasc-cliente .fasc-gruppo {
+  margin: 0;
+}
+
+.fasc-cliente strong {
+  font-family: var(--heading);
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.fasc-cliente .btn {
+  flex-shrink: 0;
+}
+
+.fasc-precedenti {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  font-size: 13.5px;
+}
+
+.fasc-precedenti.attenzione {
+  border-color: var(--clean-line);
+  background: var(--clean-bg);
+}
+
+.fasc-precedenti p {
+  margin: 0;
+}
+
+.fasc-precedenti .btn {
+  margin-top: 10px;
+}
+
+.fasc-precedenti ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.fasc-precedenti li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 5px 0;
+}
+
+.fasc-precedenti li .pill {
+  margin-left: 0;
+}
+
+.fasc-precedenti a {
+  padding: 5px 0;
+  font-weight: 700;
+}
+
+.fasc-nuovo-cliente {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 16px;
+}
+
+.fasc-nuovo-cliente .hint {
+  margin: 0;
+  font-size: 13px;
+}
+
+.fasc-largo {
+  grid-column: 1 / -1;
+}
+
+.fasc-commesse {
+  margin-bottom: 8px;
+}
+
+.fasc-dettagli {
+  margin-top: 6px;
+}
+
+.fasc-dettagli summary {
+  padding: 10px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.fasc-dettagli .form-grid {
+  margin-top: 8px;
+}
+
+.fasc-invio .btn {
+  min-width: 220px;
+}
+
+@media (max-width: 560px) {
+  .fasc-invio .btn {
+    width: 100%;
+    min-height: 48px;
+  }
+
+  .fasc-errore,
+  .fasc-cliente {
+    flex-wrap: wrap;
+  }
+}
+
+/* Statistiche mese per mese: la barra ripete ASL e privati con gli stessi
+   colori dei riquadri sopra. */
+.fasc-mesi {
+  width: 100%;
+  margin-top: 16px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.fasc-mesi th,
+.fasc-mesi td {
+  padding: 7px 8px;
+  border-top: 1px solid var(--line);
+  text-align: right;
+}
+
+.fasc-mesi thead th {
+  border-top: 0;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.fasc-mesi th:first-child {
+  text-align: left;
+  font-weight: 600;
+}
+
+.fasc-mesi .vuoto {
+  color: var(--ink-soft);
+}
+
+.fasc-mesi .fasc-mesi-barra {
+  width: 45%;
+  text-align: left;
+  /* Niente spazio fra i due colori della stessa barra. */
+  font-size: 0;
+}
+
+.fasc-mesi-barra span {
+  display: inline-block;
+  height: 10px;
+  vertical-align: middle;
+}
+
+@media (max-width: 480px) {
+  .fasc-mesi .fasc-mesi-barra {
+    display: none;
+  }
+
+  .fasc-mesi a {
+    display: inline-block;
+    padding: 6px 0;
+  }
+}

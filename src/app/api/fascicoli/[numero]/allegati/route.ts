@@ -5,11 +5,12 @@ import {
   addFascicoloAllegatoImmagine,
   addFascicoloAllegatoPdf,
   assertFascicoloAllegatoRoom,
+  documentoInDataUri,
   listFascicoloAllegati,
   removeFascicoloAllegato,
 } from "@/lib/fascicoli-allegati";
 import { getFascicolo } from "@/lib/fascicoli";
-import { imageToDataUri } from "@/lib/image-to-data-uri";
+import { erroreJson } from "@/lib/fascicoli-api";
 import { isFascicoliDriveConfigured, uploadFascicoloAllegato } from "@/lib/drive";
 
 export const runtime = "nodejs";
@@ -26,7 +27,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ nume
     const allegati = await listFascicoloAllegati(numero);
     return NextResponse.json({ allegati });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    return erroreJson(err);
   }
 }
 
@@ -56,7 +57,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ num
     await assertFascicoloAllegatoRoom(numero);
 
     if (file.type.startsWith("image/")) {
-      const dataUri = await imageToDataUri(Buffer.from(await file.arrayBuffer()));
+      const dataUri = await documentoInDataUri(Buffer.from(await file.arrayBuffer()));
       const allegati = await addFascicoloAllegatoImmagine({
         numero,
         etichetta: etichettaStr,
@@ -72,13 +73,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ num
         return NextResponse.json(
           {
             error:
-              "Google Drive non configurato: i PDF (prescrizioni, autorizzazioni ASL...) sono troppo pesanti per essere salvati altrove. Carica un'immagine, oppure configura Drive (vedi README).",
+              "I PDF si possono caricare solo con Google Drive attivo, e qui non lo è ancora. Fotografa o scansiona il documento come immagine: va benissimo lo stesso.",
           },
           { status: 400 }
         );
       }
       const buffer = Buffer.from(await file.arrayBuffer());
-      const filename = `allegato-${numero}-${Date.now()}-${file.name}`;
+      if (!buffer.subarray(0, 1024).includes("%PDF-")) {
+        return NextResponse.json({ error: "Questo file non è un vero PDF: riesportalo e riprova." }, { status: 400 });
+      }
+      const filename = `allegato-${numero}-${Date.now()}-${file.name.replace(/[^\p{L}\p{N} ._()-]/gu, "_").slice(-100)}`;
       const { id: driveFileId, url: driveUrl } = await uploadFascicoloAllegato(filename, buffer);
       const allegati = await addFascicoloAllegatoPdf({
         numero,
@@ -93,7 +97,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ num
 
     return NextResponse.json({ error: "Formato non supportato: solo immagini o PDF" }, { status: 400 });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+    return erroreJson(err);
   }
 }
 
@@ -111,6 +115,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ n
     registraAttivita(req, { azione: "Allegato eliminato", oggetto: `Fascicolazione ${numero}` });
     return NextResponse.json({ allegati });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+    return erroreJson(err);
   }
 }

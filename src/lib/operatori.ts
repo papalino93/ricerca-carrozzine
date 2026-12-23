@@ -1,4 +1,5 @@
 import "server-only";
+import { DatiNonValidi, rigaDiTesto } from "./impostazioni-validazione";
 import { readSheet, writeSheet } from "./sheets";
 
 /**
@@ -23,12 +24,11 @@ export async function listOperatori(): Promise<string[]> {
   return readOperatori();
 }
 
-export async function addOperatore(nome: string): Promise<string[]> {
-  const clean = nome.trim();
-  if (!clean) throw new Error("Il nome dell'operatore è obbligatorio");
+export async function addOperatore(nome: unknown): Promise<string[]> {
+  const clean = rigaDiTesto(nome, "Nome dell'operatore", { max: 60 });
   const operatori = await readOperatori();
   if (operatori.some((o) => o.toLowerCase() === clean.toLowerCase())) {
-    throw new Error(`Esiste già un operatore "${clean}"`);
+    throw new DatiNonValidi(`Esiste già un operatore "${clean}".`);
   }
   const next = [...operatori, clean];
   await writeSheet(TAB, [HEADER, ...next.map((o) => [o])]);
@@ -37,7 +37,7 @@ export async function addOperatore(nome: string): Promise<string[]> {
 
 export async function removeOperatore(nome: string): Promise<string[]> {
   const operatori = await readOperatori();
-  const next = operatori.filter((o) => o.toLowerCase() !== nome.trim().toLowerCase());
+  const next = operatori.filter((o) => o.trim().toLowerCase() !== nome.trim().toLowerCase());
   await writeSheet(TAB, [HEADER, ...next.map((o) => [o])]);
   return next;
 }

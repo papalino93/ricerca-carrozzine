@@ -59,16 +59,22 @@ function hotp(secret: Buffer, counter: number): string {
 }
 
 /** Verifica un codice TOTP tollerando ±1 intervallo (30s) di sfasamento
- * dell'orologio tra server e telefono. */
-export function verifyTotp(base32Secret: string, code: string): boolean {
+ * dell'orologio tra server e telefono. Restituisce l'intervallo a cui
+ * appartiene il codice (serve a rifiutarne il riuso), o null se è errato. */
+export function matchTotpStep(base32Secret: string, code: string): number | null {
   const clean = code.replace(/\s/g, "");
-  if (!/^\d{6}$/.test(clean)) return false;
+  if (!/^\d{6}$/.test(clean)) return null;
+  const received = Buffer.from(clean, "utf8");
   const secret = base32Decode(base32Secret);
   const counter = Math.floor(Date.now() / 1000 / STEP_SECONDS);
   for (const drift of [0, -1, 1]) {
-    if (hotp(secret, counter + drift) === clean) return true;
+    if (timingSafeEqual(Buffer.from(hotp(secret, counter + drift), "utf8"), received)) return counter + drift;
   }
-  return false;
+  return null;
+}
+
+export function verifyTotp(base32Secret: string, code: string): boolean {
+  return matchTotpStep(base32Secret, code) !== null;
 }
 
 /** URI standard "otpauth://" da codificare in un QR code per le app authenticator. */

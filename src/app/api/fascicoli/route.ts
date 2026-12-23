@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireBasicAuth } from "@/lib/basic-auth";
 import { registraAttivita } from "@/lib/attivita";
 import { createFascicolo, listFascicoli } from "@/lib/fascicoli";
+import { erroreJson } from "@/lib/fascicoli-api";
 import type { FascicoloContenuto } from "@/lib/fascicoli-types";
 
 export const runtime = "nodejs";
@@ -14,7 +15,7 @@ export async function GET(req: NextRequest) {
     const fascicoli = await listFascicoli();
     return NextResponse.json({ fascicoli });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    return erroreJson(err);
   }
 }
 
@@ -51,6 +52,6 @@ export async function POST(req: NextRequest) {
     registraAttivita(req, { azione: "Fascicolazione creata", oggetto: `Fascicolazione ${fascicolo.numero}` });
     return NextResponse.json({ fascicolo });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+    return erroreJson(err);
   }
 }

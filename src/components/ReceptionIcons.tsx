@@ -76,6 +76,18 @@ export function IconMagazzino() {
   );
 }
 
+/** Il banco del negozio: un piano con la tenda sopra. Per la voce che
+ * dall'amministrazione riporta al lavoro di ogni giorno. */
+export function IconBanco() {
+  return (
+    <svg viewBox="0 0 24 24" {...SHARED}>
+      <path d="M4.5 4.5h15l1.5 5H3z" />
+      <path d="M5 9.5V20h14V9.5" />
+      <line x1="5" y1="14.5" x2="19" y2="14.5" />
+    </svg>
+  );
+}
+
 export function IconImpostazioni() {
   return (
     <svg viewBox="0 0 24 24" {...SHARED}>

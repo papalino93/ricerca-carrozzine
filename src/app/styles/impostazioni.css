@@ -1,0 +1,576 @@
+/* Impostazioni: elenchi, moduli e riquadri della sola /admin/impostazioni.
+   Colori, pulsanti, campi e pannelli arrivano da globals.css. */
+
+.imp .hint {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.imp .imp-intro {
+  margin: -8px 0 18px;
+  max-width: 100ch;
+}
+
+.imp h3,
+.imp h4 {
+  font-family: var(--heading);
+  font-size: 14.5px;
+  font-weight: 600;
+  margin: 0;
+}
+
+/* Etichette lunghe su due righe ("Punti necessari per il premio"): i campi
+   della stessa riga devono restare allineati in basso. */
+.imp .field-row,
+.imp-tre-campi {
+  align-items: start;
+}
+
+/* ---------- Schede ---------- */
+.imp-tabs {
+  margin-bottom: 18px;
+}
+
+.imp-tabs .tab:focus-visible,
+.imp-apri:focus-visible,
+.imp .btn:focus-visible,
+.imp .chip:focus-visible,
+.imp-dettagli summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.imp-punto {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--clean-fg);
+}
+
+.tab.active .imp-punto {
+  background: #ffd08a;
+}
+
+/* ---------- Salvataggio di un riquadro ---------- */
+.imp-campi {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.imp-azioni {
+  align-items: center;
+  margin-top: 14px;
+}
+
+.imp-stato {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--clean-fg);
+}
+
+.imp-azione-destra {
+  margin-left: auto;
+}
+
+.imp-azione-destra .btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.imp-avviso-campo {
+  display: block;
+  margin: 5px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--clean-fg);
+}
+
+.imp-avviso-campo:empty {
+  display: none;
+}
+
+.imp .imp-testo-legale {
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.imp-tre-campi {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.imp-esempio {
+  margin: 2px 0 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.imp-non-letto {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+/* ---------- Logo e firma ---------- */
+.imp-immagini {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.imp-immagine {
+  display: flex;
+  flex-direction: column;
+}
+
+.imp-immagine .hint {
+  flex: 1;
+}
+
+.imp-immagine-anteprima {
+  display: grid;
+  place-items: center;
+  height: 120px;
+  margin: 12px 0 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  /* Bianco come la carta: si vede subito se il logo ha un riquadro di
+     sfondo che stonerebbe in stampa. */
+  background: #fff;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.imp-immagine-anteprima img {
+  max-width: 100%;
+  max-height: 94px;
+  object-fit: contain;
+}
+
+.imp-immagine-anteprima[aria-busy="true"] {
+  opacity: 0.5;
+}
+
+/* ---------- Elenchi ---------- */
+.imp-lista {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+
+.imp-lista > li {
+  border-bottom: 1px solid var(--line);
+}
+
+.imp-voce {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 58px;
+  padding: 8px 0;
+}
+
+.imp-voce > span:first-child {
+  min-width: 0;
+}
+
+.imp-voce-nome {
+  font-size: 14.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.imp-voce-info {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.imp-voce-azioni {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.imp-voce-azioni .btn,
+.imp-voce-azioni + .btn {
+  padding: 9px 14px;
+  font-size: 13px;
+}
+
+/* Rosso solo sul testo: un pulsante pieno per ogni riga faceva sembrare
+   "Elimina" l'azione principale di tutto l'elenco. */
+.imp .btn.imp-elimina {
+  color: var(--broken-fg);
+}
+
+.imp .btn.imp-elimina:hover {
+  background: var(--broken-bg);
+}
+
+.imp-vuoto {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  color: var(--ink-soft);
+}
+
+.imp-etichetta {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--line);
+  color: var(--ink-soft);
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+
+.imp-etichetta.tu {
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+}
+
+/* Riga che si apre (categorie): cliccabile per tutta la sua larghezza. */
+.imp-apri {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.imp-apri:hover {
+  background: var(--surface-hover);
+}
+
+.imp-freccia {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-left: 4px;
+  border: solid var(--ink-soft);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+
+.imp-apri[aria-expanded="true"] .imp-freccia {
+  transform: rotate(45deg);
+}
+
+.imp .subrow-panel .imp-lista {
+  margin-bottom: 14px;
+}
+
+/* ---------- Moduli ---------- */
+.imp-aggiungi {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.imp-aggiungi .field {
+  flex: 1;
+  max-width: 420px;
+  margin: 0;
+}
+
+.imp-aggiungi .btn {
+  min-height: 45px;
+}
+
+.imp-aggiungi.in-testa {
+  margin-bottom: 18px;
+}
+
+.imp-modulo {
+  margin: 10px 0 14px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg);
+}
+
+.imp .subrow-panel .imp-modulo {
+  background: var(--surface);
+}
+
+.imp-modulo > h3,
+.imp-modulo > h4 {
+  margin-bottom: 14px;
+}
+
+.imp-rinomina {
+  flex: 1;
+  padding: 6px 0;
+}
+
+.imp-rinomina .field {
+  max-width: 420px;
+}
+
+/* ---------- Tariffe ---------- */
+.imp-testata {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.imp-testata h2 {
+  margin: 0;
+}
+
+.imp-suggerimento {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.imp-gruppo {
+  margin-top: 20px;
+}
+
+.imp-gruppo h3 {
+  margin-bottom: 8px;
+}
+
+.imp-tariffa {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: baseline;
+  gap: 4px 16px;
+  font-size: 14px;
+}
+
+.imp-tariffa b {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.imp-tariffa .imp-voce-info {
+  margin: 0;
+}
+
+/* ---------- Accesso e backup ---------- */
+.imp-sessione {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.imp-sessione h2 {
+  margin-bottom: 4px;
+}
+
+.imp-esito {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 16px 18px;
+  border: 1px solid;
+  border-radius: 14px;
+}
+
+.imp-esito b {
+  display: block;
+  font-family: var(--heading);
+  font-size: 16px;
+}
+
+.imp-esito span {
+  display: block;
+  margin-top: 3px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.imp-esito .btn {
+  flex-shrink: 0;
+}
+
+.imp-esito.bene {
+  background: var(--ok-bg);
+  border-color: var(--ok-line);
+}
+
+.imp-esito.bene b {
+  color: var(--ok-fg);
+}
+
+.imp-esito.male {
+  background: var(--clean-bg);
+  border-color: var(--clean-line);
+}
+
+.imp-esito.male b {
+  color: var(--clean-fg);
+}
+
+.imp .imp-sottotitolo {
+  margin: 22px 0 4px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.imp-dettagli {
+  margin-top: 10px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.imp-dettagli summary {
+  width: fit-content;
+  padding: 6px 0;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.imp-dettagli ol {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
+.imp-dettagli ol li {
+  margin-bottom: 6px;
+}
+
+.imp-dettagli ul {
+  list-style: none;
+  max-width: 420px;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.imp-dettagli ul li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.imp code {
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Telefono ---------- */
+@media (max-width: 640px) {
+  /* Sette schede su tre righe spingevano il contenuto a metà schermo:
+     una riga sola che scorre, con la scheda tagliata a destra a suggerire
+     che ce ne sono altre. */
+  .imp-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin: 0 -16px 14px;
+    padding: 3px 16px;
+    scrollbar-width: none;
+  }
+
+  .imp-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .imp-tabs .tab {
+    flex-shrink: 0;
+    min-height: 44px;
+  }
+
+  .imp .panel {
+    padding: 18px 16px;
+    border-radius: 18px;
+  }
+
+  .imp-immagini,
+  .imp-tre-campi {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .imp-tre-campi {
+    gap: 0;
+  }
+
+  .imp-tariffa {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .imp-esito {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .imp-azione-destra {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .imp .subrow-panel {
+    padding: 12px;
+  }
+}
+
+/* Due o tre comandi accanto a un nome lungo non ci stanno: vanno sotto. Uno
+   solo resta sulla riga. */
+@media (max-width: 480px) {
+  .imp-voce:has(.imp-voce-azioni > :nth-child(2)) {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+
+  .imp-voce:has(.imp-voce-azioni > :nth-child(2)) > :first-child {
+    flex: 1 1 100%;
+  }
+
+  .imp-voce-azioni .btn.ghost {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .imp-freccia {
+    transition: none;
+  }
+}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { oraDiScandicci } from "@/lib/ora";
 import type { Weather } from "@/lib/weather";
 import { WeatherIcon } from "./WeatherIcon";
 
@@ -9,26 +10,27 @@ import { WeatherIcon } from "./WeatherIcon";
  * data e ora, in tre colonne con la stessa struttura — etichetta, numero
  * grande, dettaglio sotto.
  *
- * Data e ora arrivano già scritte dal server (`iniziale`, calcolate nel
- * fuso di Roma e non in quello UTC su cui gira Vercel): così sono leggibili
- * fin dal primo istante invece di comparire dopo l'idratazione. Da lì in
- * poi le aggiorna il browser, che è l'unico a conoscere l'ora esatta di chi
- * guarda lo schermo.
+ * Data e ora arrivano già scritte dal server (`iniziale`), così sono
+ * leggibili fin dal primo istante; da lì in poi le aggiorna il browser.
  */
 export function DeskClock({
   weather,
   iniziale,
+  attesa = false,
 }: {
   weather: Weather | null;
+  /** Il meteo sta ancora arrivando: si tiene il posto delle sue colonne. */
+  attesa?: boolean;
   iniziale: { giorno: string; data: string; ora: string };
 }) {
-  const [now, setNow] = useState<Date | null>(null);
+  // Il minuto, non l'istante: il controllo è ogni secondo, ma se il minuto è
+  // lo stesso React non ridisegna nulla.
+  const [minuto, setMinuto] = useState<number | null>(null);
 
   useEffect(() => {
-    const tick = () => setNow(new Date());
+    const tick = () => setMinuto(Math.floor(Date.now() / 60_000));
     // Il primo valore al frame successivo e non dentro l'effetto stesso:
-    // impostarlo lì innescherebbe un render a cascata. Al frame dopo vuol
-    // dire comunque una manciata di millisecondi, non un secondo.
+    // impostarlo lì innescherebbe un render a cascata.
     const frame = requestAnimationFrame(tick);
     const id = setInterval(tick, 1000);
     return () => {
@@ -37,13 +39,8 @@ export function DeskClock({
     };
   }, []);
 
-  const giorno = now ? now.toLocaleDateString("it-IT", { weekday: "long" }) : iniziale.giorno;
-  const data = now
-    ? now.toLocaleDateString("it-IT", { day: "numeric", month: "long" })
-    : iniziale.data;
-  const ora = now
-    ? now.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })
-    : iniziale.ora;
+  const { giorno, data, ora } =
+    minuto === null ? iniziale : oraDiScandicci(new Date(minuto * 60_000));
 
   return (
     <div className="deskw">
@@ -79,6 +76,8 @@ export function DeskClock({
             <span className="deskw-desc">{weather.descrizione}</span>
           </span>
         </div>
+      ) : attesa ? (
+        <MeteoInArrivo etichetta="Scandicci" />
       ) : null}
 
       <div className="deskw-col">
@@ -122,7 +121,25 @@ export function DeskClock({
             </span>
           </span>
         </div>
+      ) : attesa ? (
+        <MeteoInArrivo etichetta="Domani" />
       ) : null}
+    </div>
+  );
+}
+
+function MeteoInArrivo({ etichetta }: { etichetta: string }) {
+  return (
+    <div className="deskw-col deskw-attesa" aria-hidden="true">
+      <span className="deskw-label">{etichetta}</span>
+      <span className="deskw-row">
+        <span className="deskw-big">
+          –<i>&deg;</i>
+        </span>
+      </span>
+      <span className="deskw-foot">
+        <span className="deskw-desc">…</span>
+      </span>
     </div>
   );
 }

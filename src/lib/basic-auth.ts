@@ -1,9 +1,10 @@
 import "server-only";
 import { createHash, timingSafeEqual } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { verifySheetCredential, verifySheetCredentialState } from "./users";
-import { isTwoFactorEnabledForLogin } from "./twofactor";
+import { AttemptLimiter, clientIp } from "./auth-throttle";
+import { verifySheetCredentialState } from "./users";
 import { readSessionToken, SESSION_COOKIE } from "./session";
+import { getTwoFactorState } from "./twofactor";
 
 const REALM = "Area amministrazione";
 
@@ -62,7 +63,21 @@ function decodeBasicAuth(req: NextRequest): { username: string; password: string
   return { username: decoded.slice(0, sep), password: decoded.slice(sep + 1) };
 }
 
-export async function verifyCredentials(username: string, password: string): Promise<EsitoAuth> {
+// Nessuna credenziale vera è così lunga: si rifiuta prima di calcolare un
+// hash costoso su un testo enorme.
+const MAX_CREDENTIAL_LENGTH = 1024;
+
+/**
+ * fresh: ignora la cache e controlla davvero sul foglio. Lo usano il login e
+ * le conferme con password, che sono rare: con la cache, per qualche minuto
+ * dopo un cambio la vecchia password avrebbe continuato a funzionare.
+ */
+export async function verifyCredentials(
+  username: string,
+  password: string,
+  options?: { fresh?: boolean }
+): Promise<EsitoAuth> {
+  if (username.length > MAX_CREDENTIAL_LENGTH || password.length > MAX_CREDENTIAL_LENGTH) return "negato";
   // Credenziali "di base" da variabili d'ambiente: sempre valide, nessuna
   // chiamata a Google Sheets necessaria. Impostarle in produzione è anche
   // la rete di sicurezza per il caso qui sotto: con queste attive si entra
@@ -97,7 +112,7 @@ export async function verifyCredentials(username: string, password: string): Pro
   }
 
   const cacheKey = createHash("sha256").update(`${username}:${password}`).digest("hex");
-  if (cache && cache.key === cacheKey && cache.expires > Date.now()) {
+  if (!options?.fresh && cache && cache.key === cacheKey && cache.expires > Date.now()) {
     return cache.ok ? "ok" : "negato";
   }
 
@@ -106,7 +121,8 @@ export async function verifyCredentials(username: string, password: string): Pro
   // ricaricare la pagina a chi sta lavorando.
   for (let tentativo = 0; tentativo < 2; tentativo++) {
     try {
-      const ok = await verifySheetCredential(username, password);
+      const state = await verifySheetCredentialState(username, password);
+      const ok = state === "valid";
       cache = { key: cacheKey, ok, expires: Date.now() + (ok ? CACHE_OK_MS : CACHE_NO_MS) };
       return ok ? "ok" : "negato";
     } catch {
@@ -120,18 +136,34 @@ export async function verifyCredentials(username: string, password: string): Pro
   return "verifica-fallita";
 }
 
+// Contatore separato da quello della pagina di accesso: una postazione con
+// vecchie credenziali salvate nel browser le ripresenta a ogni richiesta, e
+// non deve mettere in attesa anche chi, dalla stessa rete, digita la
+// password giusta nella pagina di accesso.
+const basicAttempts = new AttemptLimiter({
+  free: 10,
+  baseMs: 30_000,
+  maxMs: 5 * 60_000,
+  forgetMs: 30 * 60_000,
+});
+
 async function isAuthorized(req: NextRequest): Promise<EsitoAuth> {
   const creds = decodeBasicAuth(req);
   if (!creds) return "negato";
+
+  const ip = clientIp(req);
+  if (basicAttempts.retryAfter(ip) > 0) return "negato";
   const esito = await verifyCredentials(creds.username, creds.password);
+  // Contato solo a verifica fallita: una pagina ne fa partire decine insieme,
+  // e contarle prima respingerebbe anche quelle con credenziali giuste.
+  if (esito === "negato") basicAttempts.register(ip);
   if (esito !== "ok") return esito;
 
-  // Con questo metodo non c'è modo di chiedere il codice: chi ha la 2FA
-  // attiva deve passare dalla pagina di accesso, altrimenti nome e password
-  // basterebbero e il secondo fattore non proteggerebbe nulla.
-  const dueFattori = await isTwoFactorEnabledForLogin(creds.username);
-  if (dueFattori === "verifica-fallita") return "verifica-fallita";
-  return dueFattori ? "negato" : "ok";
+  // Basic Auth non può chiedere il secondo fattore: accettarla per chi ha il
+  // 2FA attivo vorrebbe dire poterlo saltare conoscendo la sola password.
+  const twoFactor = await getTwoFactorState(creds.username, { preferCache: true });
+  if (twoFactor === "verifica-fallita") return "verifica-fallita";
+  return twoFactor.enabled ? "negato" : "ok";
 }
 
 /**

@@ -1,147 +1,107 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { getSettings } from "@/lib/settings";
-import { listDevices } from "@/lib/devices";
+import { listDevices, STATUS_LABEL, type Device } from "@/lib/devices";
 import { listCommesse } from "@/lib/commesse";
-import { listClients } from "@/lib/clients";
-import { listFascicoli } from "@/lib/fascicoli";
-import { getWeather } from "@/lib/weather";
+import { COMMESSA_STATUS_LABEL, type CommessaRecord } from "@/lib/commesse-types";
+import { listClients, type ClientRecord } from "@/lib/clients";
+import {
+  leggi,
+  listFascicolazioniRicerca,
+  type FascicolazioneRicerca,
+  type Lettura,
+} from "@/lib/home";
+import { oraDiScandicci } from "@/lib/ora";
+import { getWeather, type Weather } from "@/lib/weather";
+import {
+  AMBITO_LABEL,
+  buildWatchGroups,
+  daysUntil,
+  RIENTRO_VICINO_GG,
+  type WatchGroup,
+} from "@/lib/watchlist";
 import { IconClienti, IconCommessa, IconFidelity, IconNoleggio } from "@/components/ReceptionIcons";
 import { DeskClock } from "@/components/DeskClock";
-import { DeskSearch } from "@/components/DeskSearch";
-import { buildWatchGroups, daysUntil } from "@/lib/watchlist";
+import { DeskRefresh } from "@/components/DeskRefresh";
+import { DeskSearch, type IndiceRicerca } from "@/components/DeskSearch";
+import { hrefGruppo, posizioni, WatchTitolo, WatchVoce } from "@/components/WatchList";
 import { LogoutButton } from "@/components/LogoutButton";
+import "@/app/styles/home.css";
 
 export const dynamic = "force-dynamic";
 
-/** Giorno, data e ora di Scandicci calcolati sul server, per averli già
- * scritti nell'HTML che arriva al browser. Senza, il riquadro in cima alla
- * home partirebbe vuoto e la data comparirebbe solo dopo l'idratazione:
- * chi apre la pagina vede uno spazio bianco al posto di "giovedì 27
- * agosto". Da lì in poi ci pensa il componente client a far scorrere i
- * minuti. */
-function oraDiScandicci(): { giorno: string; data: string; ora: string } {
-  const now = new Date();
-  const fmt = (opts: Intl.DateTimeFormatOptions) =>
-    new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", ...opts }).format(now);
-  return {
-    giorno: fmt({ weekday: "long" }),
-    data: fmt({ day: "numeric", month: "long" }),
-    ora: fmt({ hour: "2-digit", minute: "2-digit" }),
-  };
-}
+/** Righe mostrate per gruppo: la home è una sintesi, l'elenco completo sta
+ * nella pagina dedicata. */
+const ANTEPRIMA = 3;
 
-/** La home mostra una sintesi breve per gruppo. L'elenco non scorre più
- * dentro un riquadro stretto: i gruppi sono card affiancate e l'elenco
- * completo resta raggiungibile da "Vedi tutto". */
-const PREVIEW_CAP: Record<string, number> = {
-  scadenze: 3,
-  guasto: 3,
-  da_verificare: 3,
-  da_pulire: 3,
-  lunghi: 3,
-};
+type Dispositivi = Promise<Lettura<Device[]>>;
+type Commesse = Promise<Lettura<CommessaRecord[]>>;
+type Clienti = Promise<Lettura<ClientRecord[]>>;
 
-export default async function ReceptionPage() {
-  // Letture indipendenti, quindi in parallelo: sommarle in serie
-  // aggiungerebbe un round-trip verso Google Sheets per ognuna a ogni
-  // apertura della home. Ogni lettura fallisce per conto suo: se il foglio
-  // non risponde la home resta comunque utilizzabile come menu.
-  const [settingsR, devicesR, commesseR, clientsR, fascicoliR, weather] = await Promise.all([
-    getSettings().then(
-      (v) => ({ ok: true as const, v }),
-      () => ({ ok: false as const, v: null })
-    ),
-    listDevices().then(
-      (v) => ({ ok: true as const, v }),
-      () => ({ ok: false as const, v: [] as Awaited<ReturnType<typeof listDevices>> })
-    ),
-    listCommesse().then(
-      (v) => ({ ok: true as const, v }),
-      () => ({ ok: false as const, v: [] as Awaited<ReturnType<typeof listCommesse>> })
-    ),
-    listClients().then(
-      (v) => ({ ok: true as const, v }),
-      () => ({ ok: false as const, v: [] as Awaited<ReturnType<typeof listClients>> })
-    ),
-    // Solo per la ricerca globale in cima alla home: se il foglio dei
-    // fascicoli non risponde, la ricerca funziona lo stesso sugli altri tre
-    // tipi invece di far fallire l'intera home.
-    listFascicoli().then(
-      (v) => v,
-      () => [] as Awaited<ReturnType<typeof listFascicoli>>
-    ),
-    getWeather(),
-  ]);
+/**
+ * La home non aspetta nessuno: testata, ricerca e i quattro pulsanti escono
+ * subito, e i pezzi che dipendono da Google Sheets o dal meteo arrivano
+ * appena pronti, ognuno per conto suo (vedi i Suspense qui sotto). Al banco
+ * la prima cosa che si fa è toccare "Noleggia" o cercare un nome: nessuna
+ * delle due deve restare ferma dietro una lettura lenta.
+ */
+export default function ReceptionPage() {
+  // Letture avviate tutte insieme, senza attenderle: sommarle in serie
+  // aggiungerebbe un giro verso Google Sheets per ognuna.
+  const devices = leggi(listDevices(), []);
+  const commesse = leggi(listCommesse(), []);
+  const clients = leggi(listClients(), []);
+  const fascicolazioni = leggi(listFascicolazioniRicerca(), []);
+  const settings = leggi(getSettings(), null);
+  const ora = oraDiScandicci(new Date());
 
-  const settings = settingsR.v;
-  const devices = devicesR.v;
-  const commesse = commesseR.v;
-  const clients = clientsR.v;
-  const fascicoli = fascicoliR;
-  // Se anche una sola lettura è fallita i numeri qui sotto non sono reali:
-  // vanno dichiarati tali, altrimenti la home mostrerebbe "0 disponibili,
-  // nessuna scadenza" — indistinguibile da una giornata tranquilla, sulla
-  // schermata che resta aperta sul banco tutto il giorno.
-  const datiParziali =
-    !settingsR.ok || !devicesR.ok || !commesseR.ok || !clientsR.ok;
+  const rientriVicini = devices.then(
+    ({ v }) =>
+      v.filter((d) => {
+        if (d.archiviato || d.stato !== "noleggiato") return false;
+        const giorni = daysUntil(d.alPrevisto);
+        return giorni !== null && giorni <= RIENTRO_VICINO_GG;
+      }).length
+  );
+  const aperte = commesse.then(({ v }) => v.filter((c) => c.stato !== "ritirata").length);
+  const conPremio = Promise.all([settings, clients]).then(([s, c]) => {
+    const soglia = s.v?.sogliaPremioPunti ?? 0;
+    return soglia > 0 ? c.v.filter((x) => x.punti >= soglia).length : 0;
+  });
 
-  const attivi = devices.filter((d) => !d.archiviato);
-  const daConsegnare = commesse.filter((c) => c.stato !== "ritirata").length;
-  const soglia = settings?.sogliaPremioPunti ?? 0;
-  const oltreSoglia = soglia > 0 ? clients.filter((c) => c.punti >= soglia).length : 0;
-
-  // "Da tenere d'occhio": le cose su cui si può agire oggi e che
-  // altrimenti si scoprirebbero solo entrando pagina per pagina. Ogni riga
-  // porta al record: il codice dell'ausilio o il numero di scheda finisce
-  // nella ricerca della pagina di destinazione. Qui si mostra solo
-  // un'anteprima (vedi PREVIEW_CAP): l'elenco completo, raggruppato allo
-  // stesso modo, sta nella pagina dedicata dietro "Vedi tutto".
-  const watchGroupsFull = buildWatchGroups(devices, commesse);
-  const watchTotal = watchGroupsFull.reduce((n, g) => n + g.rows.length, 0);
-  const watchGroups = watchGroupsFull.map((g) => ({
-    ...g,
-    total: g.rows.length,
-    rows: g.rows.slice(0, PREVIEW_CAP[g.key] ?? g.rows.length),
-  }));
-
-  // I quattro riquadri sono pulsanti, non statistiche. Prima mostravano un
-  // numero grande: al banco "Commesse 0" si legge come "qui non c'è
-  // niente" invece che come "da qui ne apri una nuova", che è il contrario
-  // di quello che serve. Ora il disegno e il nome della sezione sono la
-  // cosa grande, e sotto c'è scritto cosa ci si fa.
-  //
-  // Il numero resta solo dove segnala del lavoro da fare, come pastiglia
-  // in alto a destra, e sparisce quando è zero: così un numero visibile
+  // I quattro riquadri sono pulsanti, non statistiche: il disegno e il nome
+  // della sezione sono la cosa grande. Il numero compare solo dove segnala
+  // del lavoro da fare e sparisce quando è zero: così un numero visibile
   // vuol dire sempre "guarda qui", mai "non c'è niente".
-  const rientriVicini = attivi.filter(
-    (d) => d.stato === "noleggiato" && d.alPrevisto && daysUntil(d.alPrevisto) <= 3
-  ).length;
-
-  // Un colore diverso per sezione, di nuovo: la versione tutta verde
-  // lasciava le card troppo vuote, con solo un'iconcina a distinguerle. Il
-  // colore resta comunque concentrato nel cerchio dell'icona — non nello
-  // sfondo dell'intera card — così riempie la card senza affollare la
-  // pagina e senza competere con i colori degli alert in "Da tenere
-  // d'occhio", che restano l'unico posto dove il colore segnala un
-  // problema vero.
-  const TILES = [
+  const TILES: {
+    href: string;
+    icon: React.ReactNode;
+    color: string;
+    label: string;
+    sub: string;
+    conta?: Promise<number>;
+    uno?: string;
+    molti?: string;
+  }[] = [
     {
       href: "/noleggi",
       icon: <IconNoleggio />,
       color: "info",
       label: "Noleggia",
       sub: "Consegne, rientri e magazzino",
-      badge: rientriVicini,
-      badgeLabel: "in scadenza",
+      conta: rientriVicini,
+      uno: "in scadenza",
+      molti: "in scadenza",
     },
     {
       href: "/commesse",
       icon: <IconCommessa />,
       color: "warn",
       label: "Commesse",
-      sub: "Nuove, in lavorazione e archivio",
-      badge: daConsegnare,
-      badgeLabel: "da lavorare",
+      sub: "Nuovi ordini, avvisi e ritiri",
+      conta: aperte,
+      uno: "aperta",
+      molti: "aperte",
     },
     {
       href: "/fidelity",
@@ -149,8 +109,9 @@ export default async function ReceptionPage() {
       color: "purple",
       label: "Fidelity",
       sub: "Tessere, punti e premi",
-      badge: oltreSoglia,
-      badgeLabel: "con premio",
+      conta: conPremio,
+      uno: "con premio",
+      molti: "con premio",
     },
     {
       href: "/clienti",
@@ -158,131 +119,252 @@ export default async function ReceptionPage() {
       color: "accent",
       label: "Clienti",
       sub: "Anagrafica e storico",
-      badge: 0,
-      badgeLabel: "",
     },
   ];
 
   return (
-    <div className="desk">
+    <div className="desk home">
+      <DeskRefresh />
       <div className="desk-inner">
-        <div className="desk-header">
+        <h1 className="sr-only">Medical Center: banco</h1>
+        <header className="desk-header">
           <div className="desk-top">
-            <Link href="/" className="desk-brand">
+            <span className="desk-brand">
               <span className="desk-brand-chip">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src="/medical-center-brand.png" alt="Medical Center" />
               </span>
-            </Link>
-            <DeskSearch
-              devices={attivi.map((d) => ({ codice: d.codice, marca: d.marca, modello: d.modello, categoria: d.categoria }))}
-              clients={clients.map((c) => ({ nome: c.nome, telefono: c.telefono || c.cellulare || null }))}
-              commesse={commesse.map((c) => ({ numero: c.numero, cliente: c.cliente }))}
-              fascicoli={fascicoli.map((f) => ({ numero: f.numero, clienteNome: f.clienteNome }))}
-            />
+            </span>
+            <DeskSearch indice={indiceRicerca(devices, clients, commesse, fascicolazioni)} />
             <div className="desk-top-right">
-              <DeskClock weather={weather} iniziale={oraDiScandicci()} />
-              <Link href="/admin" className="desk-admin-link">
+              <Suspense fallback={<DeskClock weather={null} iniziale={ora} attesa />}>
+                <Orologio weather={getWeather()} ora={ora} />
+              </Suspense>
+              <Link href="/admin" prefetch={false} className="desk-admin-link">
                 Amministrazione ↗
               </Link>
               <LogoutButton className="desk-admin-link desk-logout" />
             </div>
           </div>
+        </header>
 
-        </div>
+        <nav className="home-tiles" aria-label="Sezioni">
+          {TILES.map((t) => (
+            <Link key={t.href} href={t.href} className={`home-tile desk-tile-${t.color}`}>
+              <span className="desk-tile-icon">{t.icon}</span>
+              <span className="home-tile-text">
+                <span className="home-tile-label">{t.label}</span>
+                <span className="home-tile-sub">{t.sub}</span>
+              </span>
+              {t.conta ? (
+                <Suspense fallback={null}>
+                  <Distintivo conta={t.conta} uno={t.uno ?? ""} molti={t.molti ?? ""} />
+                </Suspense>
+              ) : null}
+            </Link>
+          ))}
+        </nav>
 
-        {datiParziali ? (
-          <div className="banner error" style={{ marginBottom: 16 }}>
-            Google Sheets non risponde: i numeri qui sotto potrebbero non essere aggiornati.
-            Ricarica la pagina fra qualche istante.
-          </div>
-        ) : null}
+        <nav className="home-shortcuts" aria-label="Scorciatoie">
+          <Link href="/admin/fascicoli/nuovo" prefetch={false}>+ Nuova fascicolazione</Link>
+          <Link href="/admin/fascicoli" prefetch={false}>Fascicolazioni</Link>
+          <Link href="/admin/registro" prefetch={false}>Registro</Link>
+        </nav>
 
-        <div className="desk-layout">
-          <div className="desk-tiles">
-            {TILES.map((t) => (
-              <Link key={t.href} href={t.href} className={`desk-tile desk-tile-${t.color}`}>
-                <span className="desk-tile-top">
-                  <span className="desk-tile-icon">{t.icon}</span>
-                  <span className="desk-tile-arrow" aria-hidden="true">
-                    →
-                  </span>
-                </span>
-                <span className="desk-tile-label">{t.label}</span>
-                <span className="desk-tile-sub">{t.sub}</span>
-                {t.badge > 0 ? (
-                  <span className="desk-tile-stat">
-                    {t.badge} {t.badgeLabel}
-                  </span>
-                ) : null}
-              </Link>
-            ))}
-          </div>
-
-          <div className="desk-watch">
-            <div className="desk-watch-head">
-              <h2>Da tenere d&apos;occhio</h2>
-              {watchTotal > 0 ? <span className="desk-watch-total">{watchTotal} posizioni</span> : null}
-            </div>
-            {watchTotal === 0 ? (
-              <p className="hint" style={{ margin: 0 }}>
-                {datiParziali
-                  ? "Elenco non disponibile: Google Sheets non risponde."
-                  : "Nessuna scadenza nei prossimi giorni."}
-              </p>
-            ) : (
-              <>
-                <div className="desk-watch-scroll desk-watch-grid">
-                  {watchGroups.map((g) => (
-                    <div key={g.key} className={`desk-watch-column desk-watch-column-${g.tone}`}>
-                      <Link
-                        href={`/da-tenere-d-occhio?gruppo=${encodeURIComponent(g.key)}`}
-                        className={`desk-watch-group ${g.tone}`}
-                        aria-label={`Apri categoria ${g.label}`}
-                      >
-                        <span className="dot" aria-hidden="true" />
-                        {g.label}
-                        <span className="count">{g.total}</span>
-                      </Link>
-                      <ul>
-                        {g.rows.map((r, i) => (
-                          <li key={`${r.code}-${i}`}>
-                            <Link href={r.href}>
-                              <span className="desk-watch-code">{r.code}</span>
-                              <span className="desk-watch-who">
-                                <span className="desk-watch-cat">{r.cat}</span>
-                                {r.rest ? <span className="desk-watch-rest">{r.rest}</span> : null}
-                              </span>
-                              {g.showWhen ? (
-                                <span className={`desk-watch-when${r.urgent ? " urgent" : ""}`}>
-                                  {r.when}
-                                </span>
-                              ) : null}
-                            </Link>
-                          </li>
-                        ))}
-                      </ul>
-                      {g.total > g.rows.length ? (
-                        <Link
-                          href={`/da-tenere-d-occhio?gruppo=${encodeURIComponent(g.key)}`}
-                          className="desk-watch-overflow"
-                        >
-                          +{g.total - g.rows.length} altre
-                        </Link>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-                {watchTotal > 0 ? (
-                  <div className="desk-watch-more">
-                    <Link href="/da-tenere-d-occhio">Vedi tutto →</Link>
-                  </div>
-                ) : null}
-              </>
-            )}
-          </div>
-        </div>
+        <Suspense fallback={<AttesaTenereDOcchio />}>
+          <TenereDOcchio letture={Promise.all([devices, commesse, clients, settings])} />
+        </Suspense>
       </div>
     </div>
+  );
+}
+
+async function Orologio({
+  weather,
+  ora,
+}: {
+  weather: Promise<Weather | null>;
+  ora: ReturnType<typeof oraDiScandicci>;
+}) {
+  return <DeskClock weather={await weather} iniziale={ora} />;
+}
+
+async function Distintivo({ conta, uno, molti }: { conta: Promise<number>; uno: string; molti: string }) {
+  const n = await conta;
+  if (n === 0) return null;
+  return (
+    <span className="home-tile-badge">
+      {n} {n === 1 ? uno : molti}
+    </span>
+  );
+}
+
+/** Tutto ciò che si può cercare dalla home, ridotto a quello che serve per
+ * trovarlo e riconoscerlo: di qui passa solo questo, non i record interi. */
+async function indiceRicerca(
+  devicesP: Dispositivi,
+  clientsP: Clienti,
+  commesseP: Commesse,
+  fascicolazioniP: Promise<Lettura<FascicolazioneRicerca[]>>
+): Promise<IndiceRicerca> {
+  const [devices, clients, commesse, fascicolazioni] = await Promise.all([
+    devicesP,
+    clientsP,
+    commesseP,
+    fascicolazioniP,
+  ]);
+  const unisci = (...parti: (string | null | undefined)[]) => parti.filter(Boolean).join(" ");
+  return {
+    parziale: !devices.ok || !clients.ok || !commesse.ok || !fascicolazioni.ok,
+    gruppi: [
+      {
+        nome: "Clienti",
+        tutti: "/clienti?q=",
+        voci: clients.v.map((c) => ({
+          id: c.nome,
+          titolo: c.nome,
+          sottotitolo: c.telefono || c.cellulare || "",
+          telefoni: unisci(c.telefono, c.cellulare),
+          href: `/clienti/${encodeURIComponent(c.nome)}`,
+        })),
+      },
+      {
+        nome: "Ausili",
+        tutti: "/noleggi?q=",
+        voci: devices.v
+          .filter((d) => !d.archiviato)
+          .map((d) => ({
+            id: d.codice,
+            titolo: `${d.codice} — ${unisci(d.marca, d.modello)}`,
+            sottotitolo: [d.categoria, STATUS_LABEL[d.stato], d.cliente].filter(Boolean).join(" · "),
+            altro: unisci(d.marca, d.modello, d.categoria, d.sottocategoria, d.cliente, d.contratto),
+            telefoni: d.telefono ?? "",
+            href: `/noleggi?q=${encodeURIComponent(d.codice)}`,
+          })),
+      },
+      {
+        nome: "Commesse",
+        tutti: "/admin/commesse?q=",
+        voci: commesse.v.map((c) => ({
+          id: c.numero,
+          titolo: `Commessa ${c.numero}`,
+          sottotitolo: [
+            c.cliente,
+            c.stato === "in_lavorazione" ? "Ordinata" : COMMESSA_STATUS_LABEL[c.stato],
+          ].join(" · "),
+          altro: c.cliente,
+          telefoni: unisci(c.telefono, c.cellulare),
+          // Le aperte si lavorano al banco; una ritirata lì sta in archivio,
+          // mentre la pagina di amministrazione si apre già sul punto giusto.
+          href: `${c.stato === "ritirata" ? "/admin/commesse" : "/commesse"}?q=${encodeURIComponent(c.numero)}`,
+        })),
+      },
+      {
+        nome: "Fascicolazioni",
+        voci: fascicolazioni.v.map((f) => ({
+          id: f.numero,
+          titolo: `Fascicolazione ${f.numero}`,
+          sottotitolo: f.cliente,
+          altro: f.cliente,
+          href: `/admin/fascicoli/${encodeURIComponent(f.numero)}`,
+        })),
+      },
+    ],
+  };
+}
+
+/** "Da tenere d'occhio": le cose su cui si può agire oggi e che altrimenti
+ * si scoprirebbero solo entrando pagina per pagina. */
+async function TenereDOcchio({
+  letture,
+}: {
+  letture: Promise<
+    [Lettura<Device[]>, Lettura<CommessaRecord[]>, Lettura<ClientRecord[]>, Lettura<unknown>]
+  >;
+}) {
+  const [devices, commesse, clients, settings] = await letture;
+  const groups = buildWatchGroups(devices.v, commesse.v);
+  const totale = groups.reduce((n, g) => n + g.rows.length, 0);
+  // Senza ausili e commesse l'elenco è incompleto; senza clienti o
+  // impostazioni mancano solo la ricerca e il numero sulla card Fidelity.
+  const elencoParziale = !devices.ok || !commesse.ok;
+  const datiParziali = elencoParziale || !clients.ok || !settings.ok;
+
+  return (
+    <section className="home-watch" aria-labelledby="home-watch-title">
+      <div className="home-watch-head">
+        <h2 id="home-watch-title">Da tenere d&apos;occhio</h2>
+        {totale > 0 ? (
+          <Link href="/da-tenere-d-occhio" prefetch={false} className="home-watch-all">
+            Vedi {totale === 1 ? "la posizione" : `tutte le ${posizioni(totale)}`} →
+          </Link>
+        ) : null}
+      </div>
+
+      {datiParziali ? (
+        <div className="banner error" role="alert">
+          Google Sheets non risponde: i numeri di questa pagina potrebbero essere incompleti. Ricarica
+          fra qualche istante.
+        </div>
+      ) : null}
+
+      {totale === 0 && !elencoParziale ? (
+        <div className="home-watch-ok">
+          <b>Tutto in ordine.</b> Nessun rientro in scadenza, nessuna commessa ferma e nessun ausilio
+          da sistemare.
+        </div>
+      ) : null}
+
+      {(["clienti", "magazzino"] as const).map((ambito) => {
+        const suoi = groups.filter((g) => g.ambito === ambito);
+        return suoi.length > 0 ? (
+          <div key={ambito} className={`home-watch-band ${ambito}`}>
+            <h3>{AMBITO_LABEL[ambito]}</h3>
+            <div className="home-watch-grid">
+              {suoi.map((g) => (
+                <Gruppo key={g.key} g={g} />
+              ))}
+            </div>
+          </div>
+        ) : null;
+      })}
+    </section>
+  );
+}
+
+function Gruppo({ g }: { g: WatchGroup }) {
+  const altre = g.rows.length - ANTEPRIMA;
+  return (
+    <div className={`watch-card watch-${g.tone}`}>
+      <Link href={hrefGruppo(g.key)} prefetch={false} className="watch-head">
+        <WatchTitolo g={g} />
+      </Link>
+      <ul>
+        {g.rows.slice(0, ANTEPRIMA).map((r) => (
+          <WatchVoce key={`${r.cat}-${r.code}`} r={r} />
+        ))}
+      </ul>
+      {altre > 0 ? (
+        <Link href={hrefGruppo(g.key)} prefetch={false} className="watch-more">
+          {altre === 1 ? "+1 altra" : `+${altre} altre`}
+        </Link>
+      ) : null}
+    </div>
+  );
+}
+
+function AttesaTenereDOcchio() {
+  return (
+    <section className="home-watch" aria-busy="true">
+      <div className="home-watch-head">
+        <h2>Da tenere d&apos;occhio</h2>
+      </div>
+      <span className="sr-only">Caricamento in corso…</span>
+      <div className="home-watch-grid" style={{ marginTop: 18 }}>
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="skel-bar" style={{ height: 190, borderRadius: 14 }} />
+        ))}
+      </div>
+    </section>
   );
 }

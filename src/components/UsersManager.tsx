@@ -1,7 +1,7 @@
 "use client";
 
-import { networkErrorMessage, readJson } from "@/lib/fetch-json";
 import { useState } from "react";
+import { networkErrorMessage, readJson } from "@/lib/fetch-json";
 import type { AdminUser } from "@/lib/users";
 import { useConfirm } from "./ConfirmDialog";
 import { useModalA11y } from "./useModalA11y";
@@ -9,20 +9,47 @@ import { useModalA11y } from "./useModalA11y";
 interface UsersManagerProps {
   initialUsers: AdminUser[];
   currentUsername: string;
-  initialTwoFactorUsernames: string[];
+  /** Account configurato su Vercel: entra sempre, non si revoca da qui. */
+  mainUsername: string | null;
+  /** null = stato non letto. */
+  initialTwoFactorUsernames: string[] | null;
+  onToast: (message: string) => void;
 }
 
-export function UsersManager({ initialUsers, currentUsername, initialTwoFactorUsernames }: UsersManagerProps) {
+const MIN_PASSWORD = 8;
+const uguali = (a: string, b: string | null) => a.toLowerCase() === b?.toLowerCase();
+
+/** Password da dettare a voce o copiare a mano: niente caratteri che si
+ * confondono (0/O, 1/l/I). Sedici simboli su 32, circa 80 bit. */
+function passwordCasuale(): string {
+  const simboli = "abcdefghijkmnpqrstuvwxyz23456789";
+  const gruppi: string[] = [];
+  const byte = crypto.getRandomValues(new Uint8Array(16));
+  for (let i = 0; i < 16; i += 4) {
+    gruppi.push([...byte.slice(i, i + 4)].map((b) => simboli[b % simboli.length]).join(""));
+  }
+  return gruppi.join("-");
+}
+
+export function UsersManager({
+  initialUsers,
+  currentUsername,
+  mainUsername,
+  initialTwoFactorUsernames,
+  onToast,
+}: UsersManagerProps) {
   const confirmAction = useConfirm();
   const [users, setUsers] = useState(initialUsers);
   const [twoFactorUsernames, setTwoFactorUsernames] = useState(
-    initialTwoFactorUsernames.map((u) => u.toLowerCase())
+    initialTwoFactorUsernames?.map((u) => u.toLowerCase()) ?? null
   );
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [creato, setCreato] = useState<string | null>(null);
   const [passwordTarget, setPasswordTarget] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState("");
   const [confirmationPassword, setConfirmationPassword] = useState("");
@@ -30,11 +57,19 @@ export function UsersManager({ initialUsers, currentUsername, initialTwoFactorUs
   const [resetError, setResetError] = useState<string | null>(null);
   const passwordDialogRef = useModalA11y(closeReset, Boolean(passwordTarget));
 
+  async function invia(url: string, init: RequestInit, fallback: string) {
+    const res = await fetch(url, { ...init, headers: { "Content-Type": "application/json" } });
+    const body = await readJson(res);
+    if (!res.ok) throw new Error(body.error || fallback);
+    return body;
+  }
+
   async function handleDisableTwoFactor(u: string) {
     if (
       !(await confirmAction({
         title: `Disattivare il 2FA di “${u}”?`,
-        description: "Da usare solo se ha perso sia il telefono sia i codici di recupero.",
+        description:
+          "Da usare solo se ha perso sia il telefono sia i codici di recupero. Entrerà con la sola password finché non lo riattiva.",
         confirmLabel: "Disattiva 2FA",
         tone: "danger",
       }))
@@ -42,17 +77,14 @@ export function UsersManager({ initialUsers, currentUsername, initialTwoFactorUs
       return;
     setSaving(true);
     setError(null);
-    setNotice(null);
     try {
-      const res = await fetch("/api/auth/2fa/admin-disable", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: u }),
-      });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Impossibile disattivare il 2FA");
-      setTwoFactorUsernames((list) => list.filter((x) => x !== u.toLowerCase()));
-      setNotice(`2FA disattivato per “${u}”.`);
+      await invia(
+        "/api/auth/2fa/admin-disable",
+        { method: "POST", body: JSON.stringify({ username: u }) },
+        "Impossibile disattivare il 2FA"
+      );
+      setTwoFactorUsernames((list) => list?.filter((x) => x !== u.toLowerCase()) ?? null);
+      onToast(`2FA disattivato per ${u}`);
     } catch (err) {
       setError(networkErrorMessage(err));
     } finally {
@@ -62,22 +94,23 @@ export function UsersManager({ initialUsers, currentUsername, initialTwoFactorUs
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     setSaving(true);
-    setError(null);
-    setNotice(null);
+    setAddError(null);
+    setCreato(null);
     try {
-      const res = await fetch("/api/utenti", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
-      });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Impossibile aggiungere l'utente");
+      const body = await invia(
+        "/api/utenti",
+        { method: "POST", body: JSON.stringify({ username, password }) },
+        "Impossibile aggiungere l'utente"
+      );
       setUsers(body.users);
+      setCreato(username.trim());
       setUsername("");
       setPassword("");
+      setShowPassword(false);
     } catch (err) {
-      setError(networkErrorMessage(err));
+      setAddError(networkErrorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -90,7 +123,6 @@ export function UsersManager({ initialUsers, currentUsername, initialTwoFactorUs
     setShowNewPassword(false);
     setError(null);
     setResetError(null);
-    setNotice(null);
   }
 
   function closeReset() {
@@ -104,9 +136,9 @@ export function UsersManager({ initialUsers, currentUsername, initialTwoFactorUs
 
   async function handleReset(e: React.FormEvent) {
     e.preventDefault();
-    if (!passwordTarget) return;
-    if (newPassword.length < 6) {
-      setResetError("La password deve contenere almeno 6 caratteri.");
+    if (!passwordTarget || saving) return;
+    if (newPassword.length < MIN_PASSWORD) {
+      setResetError(`La password deve contenere almeno ${MIN_PASSWORD} caratteri.`);
       return;
     }
     if (newPassword !== confirmationPassword) {
@@ -115,19 +147,15 @@ export function UsersManager({ initialUsers, currentUsername, initialTwoFactorUs
     }
 
     setSaving(true);
-    setError(null);
-    setNotice(null);
     setResetError(null);
     try {
-      const res = await fetch("/api/utenti", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: passwordTarget, password: newPassword }),
-      });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Impossibile reimpostare la password");
+      const body = await invia(
+        "/api/utenti",
+        { method: "PATCH", body: JSON.stringify({ username: passwordTarget, password: newPassword }) },
+        "Impossibile reimpostare la password"
+      );
       setUsers(body.users);
-      setNotice(`Password aggiornata per “${passwordTarget}”.`);
+      onToast(`Password aggiornata per ${passwordTarget}`);
       setPasswordTarget(null);
       setNewPassword("");
       setConfirmationPassword("");
@@ -140,15 +168,26 @@ export function UsersManager({ initialUsers, currentUsername, initialTwoFactorUs
   }
 
   async function handleRemove(u: string) {
-    if (!(await confirmAction({ title: `Revocare l'accesso a “${u}”?`, description: "L'utente non potrà più accedere al gestionale.", confirmLabel: "Revoca accesso", tone: "danger" }))) return;
+    if (
+      !(await confirmAction({
+        title: `Revocare l'accesso a “${u}”?`,
+        description: "Non potrà più entrare; se è collegato adesso, verrà fatto uscire entro un quarto d'ora.",
+        confirmLabel: "Revoca accesso",
+        tone: "danger",
+      }))
+    )
+      return;
     setSaving(true);
     setError(null);
-    setNotice(null);
     try {
-      const res = await fetch(`/api/utenti?username=${encodeURIComponent(u)}`, { method: "DELETE" });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Impossibile rimuovere l'utente");
+      const body = await invia(
+        `/api/utenti?username=${encodeURIComponent(u)}`,
+        { method: "DELETE" },
+        "Impossibile rimuovere l'utente"
+      );
       setUsers(body.users);
+      setTwoFactorUsernames((list) => list?.filter((x) => x !== u.toLowerCase()) ?? null);
+      onToast(`Accesso revocato a ${u}`);
     } catch (err) {
       setError(networkErrorMessage(err));
     } finally {
@@ -156,95 +195,154 @@ export function UsersManager({ initialUsers, currentUsername, initialTwoFactorUs
     }
   }
 
+  // L'account principale compare nel foglio solo dopo un recupero della
+  // password: in tutti gli altri casi lo si aggiunge qui in cima, o
+  // l'elenco farebbe credere che chi legge non esista.
+  const nelFoglio = (u: string) => users.some((x) => uguali(x.username, u));
+  const elenco =
+    mainUsername && !nelFoglio(mainUsername)
+      ? [mainUsername, ...users.map((u) => u.username)]
+      : users.map((u) => u.username);
+
   return (
-    <div className="panel">
-      <h2>Utenti autorizzati</h2>
-      <p className="hint" style={{ marginBottom: 12 }}>
-        Oltre alle credenziali principali (quelle impostate su Vercel), puoi autorizzare altri
-        account per l&apos;accesso a <code>/admin</code>. Ogni utente qui sotto entra con il proprio
-        username e password.
+    <section className="panel">
+      <h2>Chi può entrare</h2>
+      <p className="hint imp-intro">
+        Ogni persona entra con il suo username e la sua password. Tutti gli utenti vedono e possono modificare tutto,
+        comprese queste impostazioni: autorizza solo chi serve.
       </p>
 
-      {error ? <div className="banner error">{error}</div> : null}
-      {notice ? (
-        <div className="banner success" role="status">
-          {notice}
+      {error ? (
+        <div className="banner error" role="alert">
+          {error}
         </div>
       ) : null}
 
-      {users.length === 0 ? (
-        <p className="hint">Nessun utente aggiuntivo autorizzato per ora.</p>
-      ) : (
-        <div className="admin-table-wrap" style={{ marginBottom: 16 }}>
-        <table className="admin-table">
-          <thead>
-            <tr>
-              <th>Username</th>
-              <th>2FA</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {users.map((u) => {
-              const isSelf = u.username.toLowerCase() === currentUsername.toLowerCase();
-              const has2fa = twoFactorUsernames.includes(u.username.toLowerCase());
-              return (
-                <tr key={u.username}>
-                  <td>{u.username}</td>
-                  <td>{has2fa ? "Attivo" : "—"}</td>
-                  <td>
-                    <div className="card-actions" style={{ marginTop: 0 }}>
-                      <button
-                        className="btn"
-                        type="button"
-                        onClick={() => openReset(u.username)}
-                        disabled={saving}
-                      >
-                        Reimposta password
-                      </button>
-                      {has2fa && !isSelf ? (
-                        <button
-                          className="btn"
-                          type="button"
-                          onClick={() => handleDisableTwoFactor(u.username)}
-                          disabled={saving}
-                        >
-                          Disattiva 2FA
-                        </button>
-                      ) : null}
-                      <button className="btn danger" type="button" onClick={() => handleRemove(u.username)} disabled={saving}>
-                        Revoca
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        </div>
-      )}
+      <ul className="imp-lista">
+        {elenco.map((u) => {
+          const isSelf = uguali(u, currentUsername);
+          const isMain = uguali(u, mainUsername);
+          const has2fa = twoFactorUsernames?.includes(u.toLowerCase()) ?? false;
+          return (
+            <li key={u} className="imp-voce">
+              <span>
+                <span className="imp-voce-nome">
+                  {u}
+                  {isSelf ? <span className="imp-etichetta tu">tu</span> : null}
+                  {isMain ? <span className="imp-etichetta">principale</span> : null}
+                </span>
+                <span className="imp-voce-info">
+                  {twoFactorUsernames === null ? "2FA: stato non letto" : has2fa ? "2FA attivo" : "Senza 2FA"}
+                  {isMain && !nelFoglio(u) ? " · password impostata su Vercel" : ""}
+                </span>
+              </span>
+              <span className="imp-voce-azioni">
+                {nelFoglio(u) ? (
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={() => openReset(u)}
+                    disabled={saving}
+                    aria-label={`Cambia password di ${u}`}
+                  >
+                    Cambia password
+                  </button>
+                ) : null}
+                {has2fa && !isSelf ? (
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={() => handleDisableTwoFactor(u)}
+                    disabled={saving}
+                    aria-label={`Disattiva il 2FA di ${u}`}
+                  >
+                    Disattiva 2FA
+                  </button>
+                ) : null}
+                {!isSelf && !isMain ? (
+                  <button
+                    className="btn ghost imp-elimina"
+                    type="button"
+                    onClick={() => handleRemove(u)}
+                    disabled={saving}
+                    aria-label={`Revoca l'accesso di ${u}`}
+                  >
+                    Revoca
+                  </button>
+                ) : null}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
 
-      <form onSubmit={handleAdd}>
+      <form className="imp-modulo" onSubmit={handleAdd}>
+        <h3>Autorizza una persona</h3>
         <div className="field-row">
           <div className="field">
-            <label>Nuovo username</label>
-            <input value={username} onChange={(e) => setUsername(e.target.value)} required />
-          </div>
-          <div className="field">
-            <label>Password (almeno 6 caratteri)</label>
+            <label htmlFor="imp-nuovo-username">Username</label>
             <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              minLength={6}
+              id="imp-nuovo-username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              maxLength={40}
+              // "off" non basta: senza un nome diverso da "username" il
+              // browser propone (e a volte compila) l'account di chi è entrato.
+              name="imp-nuovo-username"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
               required
             />
           </div>
+          <div className="field">
+            <label htmlFor="imp-nuova-password">Password (almeno {MIN_PASSWORD} caratteri)</label>
+            <div className="password-change-input">
+              <input
+                id="imp-nuova-password"
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                minLength={MIN_PASSWORD}
+                maxLength={200}
+                autoComplete="new-password"
+                required
+              />
+              <button
+                className="btn ghost password-toggle"
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? "Nascondi password" : "Mostra password"}
+              >
+                {showPassword ? "Nascondi" : "Mostra"}
+              </button>
+            </div>
+          </div>
         </div>
+        {addError ? (
+          <div className="banner error" role="alert">
+            {addError}
+          </div>
+        ) : null}
+        {creato ? (
+          <div className="banner success" role="status">
+            “{creato}” può entrare da subito. Comunicagli username e password: la password non si potrà più rivedere, ma
+            solo cambiare.
+          </div>
+        ) : null}
         <div className="card-actions">
           <button className="btn primary" type="submit" disabled={saving}>
-            {saving ? "Salvataggio…" : "Autorizza utente"}
+            {saving ? "Salvataggio…" : "Autorizza"}
+          </button>
+          <button
+            className="btn ghost"
+            type="button"
+            onClick={() => {
+              setPassword(passwordCasuale());
+              setShowPassword(true);
+            }}
+          >
+            Suggerisci una password
           </button>
         </div>
       </form>
@@ -260,12 +358,9 @@ export function UsersManager({ initialUsers, currentUsername, initialTwoFactorUs
             aria-describedby="password-change-description"
             onMouseDown={(event) => event.stopPropagation()}
           >
-            <div className="confirm-dialog-icon" aria-hidden="true">
-              ✓
-            </div>
             <h2 id="password-change-title">Nuova password per “{passwordTarget}”</h2>
             <p id="password-change-description">
-              Scegli una password di almeno 6 caratteri e confermala prima di salvarla.
+              Almeno {MIN_PASSWORD} caratteri. Quella di adesso smetterà di funzionare.
             </p>
             <form onSubmit={handleReset}>
               <div className="field password-change-field">
@@ -276,7 +371,7 @@ export function UsersManager({ initialUsers, currentUsername, initialTwoFactorUs
                     type={showNewPassword ? "text" : "password"}
                     value={newPassword}
                     onChange={(event) => setNewPassword(event.target.value)}
-                    minLength={6}
+                    maxLength={200}
                     autoComplete="new-password"
                     autoFocus
                     required
@@ -298,7 +393,7 @@ export function UsersManager({ initialUsers, currentUsername, initialTwoFactorUs
                   type={showNewPassword ? "text" : "password"}
                   value={confirmationPassword}
                   onChange={(event) => setConfirmationPassword(event.target.value)}
-                  minLength={6}
+                  maxLength={200}
                   autoComplete="new-password"
                   required
                 />
@@ -320,6 +415,6 @@ export function UsersManager({ initialUsers, currentUsername, initialTwoFactorUs
           </div>
         </div>
       ) : null}
-    </div>
+    </section>
   );
 }

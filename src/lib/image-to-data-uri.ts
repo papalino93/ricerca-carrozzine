@@ -6,6 +6,23 @@ import sharp from "sharp";
 // (logo aziendale, foto dispositivo, ecc.).
 const MAX_DATA_URI_LENGTH = 45_000;
 
+/** Formati fotografici accettati: niente SVG (è un documento, può contenere
+ * altro oltre all'immagine) né PDF, che sharp saprebbe comunque aprire. */
+const FORMATI_FOTO = new Set(["jpeg", "png", "webp", "gif", "heif", "tiff"]);
+
+/** Controlla il contenuto vero del file, non il tipo dichiarato dal browser. */
+export async function verificaFoto(original: Buffer): Promise<void> {
+  let formato: string | undefined;
+  try {
+    formato = (await sharp(original).metadata()).format;
+  } catch {
+    formato = undefined;
+  }
+  if (!formato || !FORMATI_FOTO.has(formato)) {
+    throw new Error("Il file non è una foto leggibile: usa un'immagine JPG, PNG o WebP.");
+  }
+}
+
 /**
  * Ridimensiona/comprime un'immagine finché il suo data URI (JPEG, sfondo
  * appiattito su bianco) non entra in una cella del foglio Google.
@@ -17,6 +34,9 @@ export async function imageToDataUri(original: Buffer): Promise<string> {
   let dataUri = "";
   for (let attempt = 0; attempt < 6; attempt++) {
     const resized = await sharp(original)
+      // Le foto del telefono portano la rotazione nei metadati, che il
+      // ricampionamento butta via: senza questo uscirebbero coricate.
+      .rotate()
       .resize({ width, height: width, fit: "inside", withoutEnlargement: true })
       .flatten({ background: "#ffffff" })
       .jpeg({ quality })

@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash, createHmac, timingSafeEqual } from "crypto";
+import { accountStillExists, listRecoverableAccounts, type RecoverableAccount } from "./users";
 
 export const SESSION_COOKIE = "medical_center_session";
 export const SESSION_MAX_AGE = 60 * 60 * 12;
@@ -19,6 +20,24 @@ export interface SessionPayload {
    * esiste ancora. Assente nei token creati prima di questo campo: trattata
    * come "va rivalidata subito", non come sessione non valida. */
   verifiedAt?: number;
+  /** Impronta della password in uso al momento dell'accesso. Se nel
+   * frattempo la password è cambiata, la sessione si chiude alla prossima
+   * rivalidazione: altrimenti chi fosse entrato con una password rubata
+   * resterebbe dentro anche dopo il cambio, rinnovandosi all'infinito.
+   * Assente nei token precedenti: la si aggiunge alla prima rivalidazione,
+   * senza disconnettere nessuno. */
+  credential?: string;
+}
+
+/** Attributi comuni a tutti i cookie di accesso. */
+export function authCookieOptions(maxAge: number) {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax" as const,
+    path: "/",
+    maxAge,
+  };
 }
 
 function sessionSecret(): Buffer {
@@ -42,11 +61,12 @@ function signature(payload: string): string {
   return createHmac("sha256", sessionSecret()).update(payload).digest("base64url");
 }
 
-export function createSessionToken(username: string): string {
+export function createSessionToken(username: string, credential?: string): string {
   const payload: SessionPayload = {
     username,
     expiresAt: Date.now() + SESSION_MAX_AGE * 1000,
     verifiedAt: Date.now(),
+    ...(credential ? { credential } : {}),
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   return `${encoded}.${signature(encoded)}`;
@@ -84,4 +104,44 @@ export function readSessionToken(token: string | undefined): SessionPayload | nu
  * rivalidano alla prima occasione invece di restare per sempre esenti. */
 export function needsRevalidation(payload: SessionPayload): boolean {
   return !payload.verifiedAt || Date.now() - payload.verifiedAt > SESSION_REVALIDATE_MS;
+}
+
+/**
+ * Impronta della credenziale attuale dell'account, o undefined se non si può
+ * leggere (Google non risponde, account senza password nota). Undefined non
+ * blocca mai l'accesso: l'impronta verrà aggiunta alla rivalidazione.
+ */
+export async function currentCredential(username: string): Promise<string | undefined> {
+  try {
+    return versionOf(await listRecoverableAccounts(), username);
+  } catch {
+    return undefined;
+  }
+}
+
+// Una pagina con molte immagini genera decine di richieste quasi simultanee,
+// tutte con la stessa sessione da rivalidare: le successive riusano
+// l'elenco appena letto invece di interrogare Google ognuna per conto suo.
+const ACCOUNTS_CACHE_MS = 60_000;
+let accountsCache: { accounts: RecoverableAccount[]; expires: number } | null = null;
+
+function versionOf(accounts: RecoverableAccount[], username: string): string | undefined {
+  return accounts.find((a) => a.username.toLowerCase() === username.toLowerCase())?.version;
+}
+
+/**
+ * Ricontrolla la sessione contro gli account attuali. Restituisce il token
+ * rinnovato, oppure null se l'accesso va chiuso (account rimosso o password
+ * cambiata). Lancia se Google Sheets non risponde: decide il chiamante.
+ */
+export async function revalidateSession(payload: SessionPayload): Promise<string | null> {
+  if (!accountsCache || accountsCache.expires <= Date.now()) {
+    accountsCache = { accounts: await listRecoverableAccounts(), expires: Date.now() + ACCOUNTS_CACHE_MS };
+  }
+  const version = versionOf(accountsCache.accounts, payload.username);
+  // Non in elenco: resta valido solo l'account d'ambiente (es. ADMIN_USER
+  // configurato senza password), come già stabilisce accountStillExists.
+  if (!version) return (await accountStillExists(payload.username)) ? createSessionToken(payload.username) : null;
+  if (payload.credential && payload.credential !== version) return null;
+  return createSessionToken(payload.username, version);
 }

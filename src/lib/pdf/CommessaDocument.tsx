@@ -1,7 +1,9 @@
-import { Document, Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import type { CompanySettings } from "@/lib/settings";
+import { LogoMedicalCenter } from "./logo";
 import type { CommessaRecord } from "@/lib/commesse-types";
 import { COMMESSA_STATUS_LABEL } from "@/lib/commesse-types";
+import { fmtDate, fmtEuro } from "@/lib/commesse-form";
 
 const INK = "#17301b";
 const INK_SOFT = "#5c6b5e";
@@ -16,15 +18,13 @@ export interface CommessaDocumentProps {
 const styles = StyleSheet.create({
   page: { padding: 48, fontSize: 10, color: INK, fontFamily: "Helvetica" },
   headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
-  logo: { maxWidth: 150, maxHeight: 60, objectFit: "contain" },
-  companyName: { fontSize: 14, fontWeight: 700, color: INK },
   companyBlock: { alignItems: "flex-end", maxWidth: 260 },
   companyLine: { fontSize: 9, color: INK_SOFT, textAlign: "right" },
   titleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end", marginTop: 26 },
   title: { fontSize: 17, fontWeight: 700, color: INK, textTransform: "uppercase", letterSpacing: 0.5, maxWidth: 320 },
   metaBlock: { alignItems: "flex-end" },
   metaLine: { fontSize: 9, color: INK_SOFT, textAlign: "right" },
-  metaValue: { fontSize: 10, fontWeight: 700, color: INK, textAlign: "right" },
+  metaNumero: { fontSize: 20, fontWeight: 700, color: ACCENT, textAlign: "right" },
   accentBar: { height: 3, backgroundColor: ACCENT, borderRadius: 2, marginTop: 10, marginBottom: 20 },
   sectionLabel: {
     fontSize: 9,
@@ -40,32 +40,41 @@ const styles = StyleSheet.create({
   rowLast: { flexDirection: "row" },
   cellLabel: { width: "34%", padding: 8, fontSize: 9, color: INK_SOFT, borderRightWidth: 1, borderRightColor: LINE, backgroundColor: "#f2f5f0" },
   cellValue: { width: "66%", padding: 8, fontSize: 10, color: INK, fontWeight: 700 },
-  noteBox: { marginTop: 20, borderWidth: 1, borderColor: ACCENT, borderRadius: 4, padding: 10 },
+  prezzo: { width: "66%", padding: 8, fontSize: 14, color: INK, fontWeight: 700 },
+  noteBox: { marginTop: 14, borderWidth: 1, borderColor: ACCENT, borderRadius: 4, padding: 10 },
   noteLabel: { fontSize: 9, fontWeight: 700, color: ACCENT, textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 4 },
   noteText: { fontSize: 10, color: INK, lineHeight: 1.4 },
-  signatureRow: { flexDirection: "row", justifyContent: "flex-end", marginTop: 30 },
-  signatureBlock: { width: "45%" },
-  signatureLine: { borderTopWidth: 1, borderTopColor: INK, marginBottom: 6, height: 34 },
+  signatureRow: { flexDirection: "row", justifyContent: "flex-end" },
+  signatureBlock: { width: "50%" },
+  // Lo spazio per firmare sta sopra la riga, la didascalia subito sotto.
+  signatureLine: { borderBottomWidth: 1, borderBottomColor: INK, marginBottom: 5, height: 52 },
   signatureLabel: { fontSize: 9, color: INK_SOFT, textAlign: "center" },
-  conditions: { marginTop: 28, fontSize: 7.5, color: INK_SOFT, lineHeight: 1.4 },
+  pageNumber: { position: "absolute", bottom: 22, left: 48, right: 48, fontSize: 8, color: INK_SOFT, textAlign: "center" },
+  conditions: { marginTop: 24, fontSize: 7.5, color: INK_SOFT, lineHeight: 1.4 },
 });
 
-function fmtDate(iso: string | null): string {
-  if (!iso) return "—";
-  const [y, m, d] = (iso.includes("T") ? iso.slice(0, 10) : iso).split("-");
-  // Stringa non interpretabile come data (es. un valore sporco lasciato da
-  // un test): meglio vuota che stampata così com'è.
-  if (!y || !m || !d) return "—";
-  return `${d}/${m}/${y}`;
-}
+// Le lettere che non si scompongono in lettera + accento.
+const LETTERE: Record<string, string> = { đ: "d", Đ: "D", ł: "l", Ł: "L", ħ: "h", ı: "i", ŋ: "n", "\u2212": "-" };
+// Oltre a Latin-1, i segni che il carattere del PDF sa disegnare.
+const DISEGNABILI = /[\n\x20-\x7e\xa0-\xff€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]/;
 
-function fmtEuro(n: number | null): string {
-  if (n == null) return "—";
-  return `${n.toFixed(2).replace(".", ",")} €`;
+/**
+ * Helvetica, il carattere incorporato nei PDF, conosce solo le lettere
+ * dell'Europa occidentale e lascia un vuoto al posto delle altre: "Popović"
+ * usciva stampato "Popovi". Meglio la lettera senza accento che un cognome
+ * monco sul foglio da firmare.
+ */
+function stampabile(testo: string | null): string {
+  return [...(testo ?? "").normalize("NFC").replace(/\r\n?/g, "\n").replace(/\t/g, " ")]
+    .map((ch) => {
+      if (DISEGNABILI.test(ch)) return ch;
+      const base = LETTERE[ch] ?? ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      return [...base].every((b) => DISEGNABILI.test(b)) ? base : "";
+    })
+    .join("");
 }
 
 export function CommessaDocument({ settings, commessa: c }: CommessaDocumentProps) {
-  const hasLogo = Boolean(settings.logoUrl);
   const extra = [
     c.richiestaMedica && "Prescrizione medica",
     c.documentazione && "Documentazione",
@@ -76,19 +85,14 @@ export function CommessaDocument({ settings, commessa: c }: CommessaDocumentProp
     .join(", ");
 
   return (
-    <Document>
+    <Document title={`Scheda commessa n. ${c.numero}`}>
       <Page size="A4" style={styles.page}>
         <View style={styles.headerRow}>
           <View>
-            {hasLogo ? (
-              // eslint-disable-next-line jsx-a11y/alt-text
-              <Image style={styles.logo} src={settings.logoUrl} />
-            ) : (
-              <Text style={styles.companyName}>{settings.ragioneSociale || "Ragione sociale non impostata"}</Text>
-            )}
+            <LogoMedicalCenter />
           </View>
           <View style={styles.companyBlock}>
-            {hasLogo && settings.ragioneSociale ? (
+            {settings.ragioneSociale ? (
               <Text style={[styles.companyLine, { fontWeight: 700, color: INK }]}>{settings.ragioneSociale}</Text>
             ) : null}
             {settings.indirizzo ? <Text style={styles.companyLine}>{settings.indirizzo}</Text> : null}
@@ -100,86 +104,103 @@ export function CommessaDocument({ settings, commessa: c }: CommessaDocumentProp
         <View style={styles.titleRow}>
           <Text style={styles.title}>Scheda commessa</Text>
           <View style={styles.metaBlock}>
-            <Text style={styles.metaLine}>N. Scheda</Text>
-            <Text style={styles.metaValue}>{c.numero}</Text>
-            <Text style={[styles.metaLine, { marginTop: 6 }]}>Stato</Text>
-            <Text style={styles.metaValue}>{COMMESSA_STATUS_LABEL[c.stato]}</Text>
+            <Text style={styles.metaNumero}>N. {c.numero}</Text>
+            <Text style={styles.metaLine}>Stato: {COMMESSA_STATUS_LABEL[c.stato]}</Text>
           </View>
         </View>
         <View style={styles.accentBar} />
 
-        <Text style={styles.sectionLabel}>Cliente</Text>
-        <View style={styles.table}>
-          <View style={styles.row}>
-            <Text style={styles.cellLabel}>Nome e cognome</Text>
-            <Text style={styles.cellValue}>{c.cliente || "—"}</Text>
-          </View>
-          <View style={styles.row}>
-            <Text style={styles.cellLabel}>Indirizzo</Text>
-            <Text style={styles.cellValue}>{c.indirizzo || "—"}</Text>
-          </View>
-          <View style={styles.rowLast}>
-            <Text style={styles.cellLabel}>Telefono / cellulare</Text>
-            <Text style={styles.cellValue}>{[c.telefono, c.cellulare].filter(Boolean).join(" · ") || "—"}</Text>
-          </View>
-        </View>
-
-        <Text style={styles.sectionLabel}>Lavoro</Text>
-        <View style={styles.table}>
-          <View style={styles.row}>
-            <Text style={styles.cellLabel}>Tipo</Text>
-            <Text style={styles.cellValue}>
-              {[c.vendita && "Vendita", c.riparazione && "Riparazione"].filter(Boolean).join(" + ") || "—"}
-            </Text>
-          </View>
-          {c.operatore ? (
+        <View wrap={false}>
+          <Text style={styles.sectionLabel}>Cliente</Text>
+          <View style={styles.table}>
             <View style={styles.row}>
-              <Text style={styles.cellLabel}>Operatore</Text>
-              <Text style={styles.cellValue}>{c.operatore}</Text>
+              <Text style={styles.cellLabel}>Nome e cognome</Text>
+              <Text style={styles.cellValue}>{stampabile(c.cliente) || "—"}</Text>
             </View>
-          ) : null}
-          {extra ? (
             <View style={styles.row}>
-              <Text style={styles.cellLabel}>Serve anche</Text>
-              <Text style={styles.cellValue}>{extra}</Text>
+              <Text style={styles.cellLabel}>Indirizzo</Text>
+              <Text style={styles.cellValue}>{stampabile(c.indirizzo) || "—"}</Text>
             </View>
-          ) : null}
-          <View style={styles.rowLast}>
-            <Text style={styles.cellLabel}>Data ordine</Text>
-            <Text style={styles.cellValue}>{fmtDate(c.dataOrdine)}</Text>
+            <View style={styles.rowLast}>
+              <Text style={styles.cellLabel}>Telefono / cellulare</Text>
+              <Text style={styles.cellValue}>{stampabile([c.telefono, c.cellulare].filter(Boolean).join(" · ")) || "—"}</Text>
+            </View>
           </View>
         </View>
 
-        <Text style={styles.sectionLabel}>Pagamento</Text>
-        <View style={styles.table}>
-          <View style={styles.rowLast}>
-            <Text style={styles.cellLabel}>Prezzo da saldare alla consegna</Text>
-            <Text style={styles.cellValue}>{fmtEuro(c.saldo)}</Text>
-          </View>
-        </View>
-
+        {/* Subito dopo il cliente: è ciò che entrambi rileggono per
+            controllare che l'ordine sia giusto. */}
         {c.richiesteParticolari ? (
           <View style={styles.noteBox}>
-            <Text style={styles.noteLabel}>Richieste del cliente</Text>
-            <Text style={styles.noteText}>{c.richiesteParticolari}</Text>
+            <Text style={styles.noteLabel}>Cosa ordina il cliente</Text>
+            <Text style={styles.noteText}>{stampabile(c.richiesteParticolari)}</Text>
           </View>
         ) : null}
+
+        <View wrap={false}>
+          <Text style={styles.sectionLabel}>Lavoro</Text>
+          <View style={styles.table}>
+            <View style={styles.row}>
+              <Text style={styles.cellLabel}>Tipo</Text>
+              <Text style={styles.cellValue}>
+                {[c.vendita && "Vendita", c.riparazione && "Riparazione"].filter(Boolean).join(" + ") || "—"}
+              </Text>
+            </View>
+            {c.operatore ? (
+              <View style={styles.row}>
+                <Text style={styles.cellLabel}>Operatore</Text>
+                <Text style={styles.cellValue}>{stampabile(c.operatore)}</Text>
+              </View>
+            ) : null}
+            {extra ? (
+              <View style={styles.row}>
+                <Text style={styles.cellLabel}>Serve anche</Text>
+                <Text style={styles.cellValue}>{extra}</Text>
+              </View>
+            ) : null}
+            <View style={styles.rowLast}>
+              <Text style={styles.cellLabel}>Data ordine</Text>
+              <Text style={styles.cellValue}>{fmtDate(c.dataOrdine)}</Text>
+            </View>
+          </View>
+        </View>
+
+        <View wrap={false}>
+          <Text style={styles.sectionLabel}>Pagamento</Text>
+          <View style={styles.table}>
+            <View style={styles.rowLast}>
+              <Text style={styles.cellLabel}>Prezzo da saldare alla consegna</Text>
+              <Text style={styles.prezzo}>{fmtEuro(c.saldo)}</Text>
+            </View>
+          </View>
+        </View>
 
         {c.noteChiusura ? (
           <View style={styles.noteBox}>
             <Text style={styles.noteLabel}>Note di chiusura</Text>
-            <Text style={styles.noteText}>{c.noteChiusura}</Text>
+            <Text style={styles.noteText}>{stampabile(c.noteChiusura)}</Text>
           </View>
         ) : null}
 
-        <Text style={styles.conditions}>{settings.informativaPrivacy}</Text>
-
-        <View style={styles.signatureRow}>
-          <View style={styles.signatureBlock}>
-            <View style={styles.signatureLine} />
-            <Text style={styles.signatureLabel}>Firma per presa visione dell&apos;informativa privacy</Text>
+        {/* Informativa e firma restano sulla stessa pagina: una firma da
+            sola in cima al secondo foglio non dice a cosa si riferisce. */}
+        <View wrap={false}>
+          <Text style={styles.conditions}>{stampabile(settings.informativaPrivacy)}</Text>
+          <View style={styles.signatureRow}>
+            <View style={styles.signatureBlock}>
+              <View style={styles.signatureLine} />
+              <Text style={styles.signatureLabel}>Firma per presa visione dell&apos;informativa privacy</Text>
+            </View>
           </View>
         </View>
+
+        <Text
+          style={styles.pageNumber}
+          fixed
+          render={({ pageNumber, totalPages }) =>
+            totalPages > 1 ? `Scheda commessa n. ${c.numero} · pagina ${pageNumber} di ${totalPages}` : ""
+          }
+        />
       </Page>
     </Document>
   );

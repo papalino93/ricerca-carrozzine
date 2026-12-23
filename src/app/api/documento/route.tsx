@@ -6,6 +6,10 @@ import { getSettings, type CompanySettings } from "@/lib/settings";
 import { VerbaleDocument, type DocumentoTipo, type TariffaDocumento } from "@/lib/pdf/VerbaleDocument";
 import { appendDocumentLog } from "@/lib/documentLog";
 import { isDriveConfigured, uploadSignedDocument } from "@/lib/drive";
+import { todayIso } from "@/lib/dates";
+import { findClientIndex, indirizzoCompleto } from "@/lib/client-names";
+import { listClients } from "@/lib/clients";
+import { nomeFileDocumento } from "@/lib/noleggi-ui";
 
 export const runtime = "nodejs";
 
@@ -24,6 +28,8 @@ interface DocumentoRequestBody {
   cliente: {
     nome: string;
     telefono: string;
+    /** null = il pannello non l'ha ancora letto: si cerca in anagrafica. */
+    indirizzo?: string | null;
   };
   tariffa?: TariffaDocumento | null;
   /** PNG data URI dal riquadro di firma (vedi SignaturePad): assenti sul
@@ -33,7 +39,36 @@ interface DocumentoRequestBody {
   firmaOperatore?: string | null;
 }
 
-function buildDocument(body: DocumentoRequestBody, settings: CompanySettings) {
+// Una firma tracciata a schermo pesa poche decine di KB: oltre questi limiti
+// non è un verbale vero, e generarne il PDF occuperebbe il server a vuoto.
+const MAX_FIRMA = 1_500_000;
+const MAX_TESTO = 5_000;
+
+function troppoLungo(body: DocumentoRequestBody): boolean {
+  const lunghezza = (v: unknown) => (typeof v === "string" ? v.length : 0);
+  return (
+    lunghezza(body.firmaCliente) > MAX_FIRMA ||
+    lunghezza(body.firmaOperatore) > MAX_FIRMA ||
+    [body.note, body.data, body.numeroContratto, body.cliente?.nome, body.cliente?.telefono, body.cliente?.indirizzo].some(
+      (v) => lunghezza(v) > MAX_TESTO
+    )
+  );
+}
+
+async function indirizzoCliente(body: DocumentoRequestBody): Promise<string> {
+  if (body.cliente?.indirizzo != null) return body.cliente.indirizzo;
+  if (!body.cliente?.nome) return "";
+  try {
+    const clienti = await listClients();
+    const c = clienti[findClientIndex(clienti, body.cliente.nome)];
+    return c ? indirizzoCompleto(c) : "";
+  } catch {
+    // Resta la riga vuota da completare a penna.
+    return "";
+  }
+}
+
+function buildDocument(body: DocumentoRequestBody, settings: CompanySettings, indirizzo: string) {
   return (
     <VerbaleDocument
       tipo={body.tipo}
@@ -41,7 +76,7 @@ function buildDocument(body: DocumentoRequestBody, settings: CompanySettings) {
       data={body.data ?? ""}
       settings={settings}
       dispositivo={body.dispositivo}
-      cliente={{ nome: body.cliente?.nome ?? "", telefono: body.cliente?.telefono ?? "" }}
+      cliente={{ nome: body.cliente?.nome ?? "", telefono: body.cliente?.telefono ?? "", indirizzo }}
       note={body.note ?? ""}
       tariffa={body.tariffa ?? null}
       firmaClienteUrl={body.firmaCliente ?? null}
@@ -62,6 +97,9 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as DocumentoRequestBody;
 
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Richiesta non valida" }, { status: 400 });
+    }
     if (body.tipo !== "consegna" && body.tipo !== "restituzione") {
       return NextResponse.json({ error: "Tipo documento non valido" }, { status: 400 });
     }
@@ -69,9 +107,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Dispositivo non valido" }, { status: 400 });
     }
 
-    const settings = await getSettings();
+    if (troppoLungo(body)) {
+      return NextResponse.json({ error: "Testo o firma troppo grandi: accorcia le note o rifai la firma." }, { status: 413 });
+    }
 
-    const buffer = await renderToBuffer(buildDocument(body, settings));
+    const [settings, indirizzo] = await Promise.all([getSettings(), indirizzoCliente(body)]);
+
+    const buffer = await renderToBuffer(buildDocument(body, settings, indirizzo));
+    const filename = nomeFileDocumento(body.tipo, body.numeroContratto, body.dispositivo.codice);
 
     // Firmato E Drive configurato: lo carichiamo anche lì, così resta
     // ritrovabile (link nel registro Documenti) invece di esistere solo
@@ -82,7 +125,6 @@ export async function POST(req: NextRequest) {
     let driveUrl: string | null = null;
     if ((body.firmaCliente || body.firmaOperatore) && isDriveConfigured()) {
       try {
-        const filename = `verbale-${body.tipo}-${body.dispositivo.codice}-${body.data || "senza-data"}.pdf`;
         driveUrl = await uploadSignedDocument(filename, buffer);
       } catch (driveErr) {
         // best-effort anche questo: un problema su Drive non deve impedire
@@ -95,7 +137,7 @@ export async function POST(req: NextRequest) {
     // un errore qui non deve impedire il download del documento già pronto.
     try {
       await appendDocumentLog({
-        data: body.data || new Date().toISOString().slice(0, 10),
+        data: body.data || todayIso(),
         tipo: body.tipo,
         codice: body.dispositivo.codice,
         numeroContratto: body.numeroContratto || null,
@@ -111,15 +153,15 @@ export async function POST(req: NextRequest) {
     }
 
     registraAttivita(req, {
-      azione: `Verbale di ${body.tipo} generato`,
+      azione: body.tipo === "consegna" ? "Contratto di noleggio generato" : "Verbale di restituzione generato",
       oggetto: `Ausilio ${body.dispositivo.codice}`,
-      dettaglio: body.numeroContratto ? `Noleggio ${body.numeroContratto}` : undefined,
+      dettaglio: body.numeroContratto ? `Contratto ${body.numeroContratto}` : undefined,
     });
 
     const bytes = new Uint8Array(buffer);
     const headers: Record<string, string> = {
       "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename="verbale-${body.tipo}-${body.dispositivo.codice}.pdf"`,
+      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
     };
     // Il body della risposta è il PDF grezzo (per il download diretto): il
     // link Drive, quando c'è, viaggia in un header a parte così il client

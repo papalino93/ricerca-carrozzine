@@ -1,68 +1,79 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireBasicAuth } from "@/lib/basic-auth";
 import { registraAttivita } from "@/lib/attivita";
+import { requireBasicAuth } from "@/lib/basic-auth";
+import { catalogoAggiornato, leggiCatalogo } from "@/lib/catalogo";
+import { listCategories } from "@/lib/categories";
+import { countDevicesBySottocategoria, renameDeviceSottocategoria } from "@/lib/devices";
+import { DatiNonValidi, euro, leggiCorpo, nomeEsistente, rigaDiTesto, rispostaErrore } from "@/lib/impostazioni-validazione";
 import {
   addSottocategoria,
   listSottocategorie,
   removeSottocategoria,
   renameSottocategoria,
 } from "@/lib/sottocategorie";
-import { countDevicesBySottocategoria, renameDeviceSottocategoria } from "@/lib/devices";
 import { listTariffe, removeTariffa, renameTariffaSottocategoria, upsertTariffa } from "@/lib/tariffe";
-import type { TariffaUnita } from "@/lib/tariffe-types";
 
 export const runtime = "nodejs";
+
+const uguali = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 // Serve al pannello "Impostazioni → Categorie" (richiede login, vedi proxy.ts).
 export async function GET(req: NextRequest) {
   try {
-    const categoria = req.nextUrl.searchParams.get("categoria") ?? undefined;
-    const [rows, tariffe] = await Promise.all([listSottocategorie(categoria), listTariffe()]);
-    const sottocategorie = await Promise.all(
-      rows.map(async (r) => {
-        const ausiliCount = await countDevicesBySottocategoria(r.categoria, r.nome);
-        const tariffa =
-          tariffe.find(
-            (t) =>
-              t.categoria.trim().toLowerCase() === r.categoria.trim().toLowerCase() &&
-              (t.sottocategoria ?? "").trim().toLowerCase() === r.nome.trim().toLowerCase()
-          ) ?? null;
-        return { categoria: r.categoria, nome: r.nome, ausiliCount, tariffa };
-      })
-    );
-    return NextResponse.json({ sottocategorie });
+    const categoria = req.nextUrl.searchParams.get("categoria");
+    const { sottocategorie, tariffe } = await leggiCatalogo();
+    return NextResponse.json({
+      sottocategorie: sottocategorie
+        .filter((s) => !categoria || uguali(s.categoria, categoria))
+        .map((s) => ({
+          ...s,
+          tariffa:
+            tariffe.find((t) => uguali(t.categoria, s.categoria) && uguali(t.sottocategoria ?? "", s.nome)) ?? null,
+        })),
+    });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    return rispostaErrore(err);
   }
 }
 
-interface TariffaInput {
-  importo?: number | null;
-  unita?: TariffaUnita;
-  nota?: string | null;
+/**
+ * Legge la tariffa dedicata dal corpo della richiesta, PRIMA di scrivere
+ * qualunque cosa: un importo sbagliato non deve lasciare la sottocategoria
+ * già creata o già rinominata.
+ *
+ * undefined = tariffa non nominata, si lascia com'è; null = campo svuotato
+ * di proposito, si torna alla tariffa della categoria.
+ */
+function leggiTariffa(body: Record<string, unknown>) {
+  if (body.importo === undefined) return undefined;
+  const importo = euro(body.importo, "Tariffa dedicata");
+  if (importo == null) return null;
+  return {
+    importo,
+    unita: body.unita === "settimana" ? ("settimana" as const) : ("giorno" as const),
+    nota: rigaDiTesto(body.nota, "Note", { max: 200, obbligatorio: false }) || null,
+  };
 }
 
-// Se arriva un importo valido, crea/aggiorna la tariffa dedicata a quella
-// sottocategoria; altrimenti rimuove quella eventualmente esistente (campo
-// svuotato = "usa la tariffa della categoria", non "lascia quella vecchia").
-async function syncTariffa(categoria: string, nome: string, input: TariffaInput): Promise<void> {
-  if (input.importo != null && input.importo > 0) {
+async function applicaTariffa(
+  categoria: string,
+  nome: string,
+  tariffa: ReturnType<typeof leggiTariffa>
+): Promise<void> {
+  if (tariffa === undefined) return;
+  const existing = (await listTariffe()).find(
+    (t) => uguali(t.categoria, categoria) && uguali(t.sottocategoria ?? "", nome)
+  );
+  if (tariffa) {
     // Questo form non gestisce consegna/ritiro (si imposta da Impostazioni →
     // Tariffe): va preservato com'era, non azzerato dal salvataggio qui.
-    const existing = (await listTariffe()).find(
-      (t) =>
-        t.categoria.trim().toLowerCase() === categoria.trim().toLowerCase() &&
-        (t.sottocategoria ?? "").trim().toLowerCase() === nome.trim().toLowerCase()
-    );
     await upsertTariffa({
-      categoria: categoria.trim(),
-      sottocategoria: nome.trim(),
-      importo: input.importo,
-      unita: input.unita === "settimana" ? "settimana" : "giorno",
-      nota: input.nota || null,
+      categoria,
+      sottocategoria: nome,
+      ...tariffa,
       costoConsegna: existing?.costoConsegna ?? null,
     });
-  } else {
+  } else if (existing) {
     await removeTariffa(categoria, nome);
   }
 }
@@ -73,15 +84,18 @@ export async function POST(req: NextRequest) {
   if (unauthorized) return unauthorized;
 
   try {
-    const body = (await req.json()) as { categoria: string; nome: string } & TariffaInput;
-    await addSottocategoria(body.categoria, body.nome);
-    if (body.importo != null && body.importo > 0) {
-      await syncTariffa(body.categoria, body.nome, body);
-    }
-    registraAttivita(req, { azione: "Sottocategoria creata", oggetto: `${body.categoria} · ${body.nome}` });
-    return NextResponse.json({ ok: true });
+    const body = await leggiCorpo(req);
+    const richiesta = nomeEsistente(body.categoria, "Categoria");
+    const nome = rigaDiTesto(body.nome, "Nome della sottocategoria");
+    const tariffa = leggiTariffa(body);
+    const categoria = (await listCategories()).find((c) => uguali(c, richiesta));
+    if (!categoria) throw new DatiNonValidi(`Categoria "${richiesta}" non trovata: ricarica la pagina.`);
+    await addSottocategoria(categoria, nome);
+    if (tariffa) await applicaTariffa(categoria, nome, tariffa);
+    registraAttivita(req, { azione: "Sottocategoria creata", oggetto: `${categoria} · ${nome}` });
+    return NextResponse.json({ ok: true, catalogo: await catalogoAggiornato() });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+    return rispostaErrore(err);
   }
 }
 
@@ -91,28 +105,34 @@ export async function PATCH(req: NextRequest) {
   if (unauthorized) return unauthorized;
 
   try {
-    const body = (await req.json()) as { categoria: string; nome: string; nuovoNome?: string } & TariffaInput;
-    const { categoria, nome } = body;
-    if (!categoria || !nome) {
-      return NextResponse.json({ error: "Categoria e nome obbligatori" }, { status: 400 });
+    const body = await leggiCorpo(req);
+    const categoria = nomeEsistente(body.categoria, "Categoria");
+    const nome = nomeEsistente(body.nome, "Sottocategoria");
+    const nuovoNome = rigaDiTesto(body.nuovoNome, "Nuovo nome", { obbligatorio: false }) || nome;
+    const tariffa = leggiTariffa(body);
+    const elenco = await listSottocategorie(categoria);
+    if (!elenco.some((s) => uguali(s.nome, nome))) {
+      throw new DatiNonValidi(`Sottocategoria "${nome}" non trovata: ricarica la pagina.`);
     }
-    let currentNome = nome;
-    const cleanNuovo = (body.nuovoNome ?? "").trim();
-    if (cleanNuovo && cleanNuovo !== nome.trim()) {
-      await renameSottocategoria(categoria, nome, cleanNuovo);
-      await renameDeviceSottocategoria(categoria, nome, cleanNuovo);
-      await renameTariffaSottocategoria(categoria, nome, cleanNuovo);
-      currentNome = cleanNuovo;
+    if (nuovoNome !== nome) {
+      if (!uguali(nuovoNome, nome) && elenco.some((s) => uguali(s.nome, nuovoNome))) {
+        throw new DatiNonValidi(`Esiste già la sottocategoria "${nuovoNome}" in "${categoria}".`);
+      }
+      // La voce dell'elenco per ultima: se Google si interrompe a metà, il
+      // nome vecchio è ancora lì e ripetere completa il lavoro.
+      await renameDeviceSottocategoria(categoria, nome, nuovoNome);
+      await renameTariffaSottocategoria(categoria, nome, nuovoNome);
+      await renameSottocategoria(categoria, nome, nuovoNome);
     }
-    await syncTariffa(categoria, currentNome, body);
+    await applicaTariffa(categoria, nuovoNome, tariffa);
     registraAttivita(req, {
       azione: "Sottocategoria modificata",
-      oggetto: `${categoria} · ${currentNome}`,
-      dettaglio: currentNome !== nome ? `Prima: ${nome}` : undefined,
+      oggetto: `${categoria} · ${nuovoNome}`,
+      dettaglio: nuovoNome !== nome ? `Prima: ${nome}` : undefined,
     });
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, catalogo: await catalogoAggiornato() });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+    return rispostaErrore(err);
   }
 }
 
@@ -121,27 +141,23 @@ export async function DELETE(req: NextRequest) {
   if (unauthorized) return unauthorized;
 
   try {
-    const categoria = req.nextUrl.searchParams.get("categoria");
-    const nome = req.nextUrl.searchParams.get("nome");
-    if (!categoria || !nome) {
-      return NextResponse.json({ error: "Categoria e nome obbligatori" }, { status: 400 });
-    }
+    const categoria = nomeEsistente(req.nextUrl.searchParams.get("categoria"), "Categoria");
+    const nome = nomeEsistente(req.nextUrl.searchParams.get("nome"), "Sottocategoria");
     const inUse = await countDevicesBySottocategoria(categoria, nome);
     if (inUse > 0) {
-      return NextResponse.json(
-        {
-          error: `Non puoi eliminare "${nome}": ${inUse} ausili la usano ancora. Cambia prima la loro sottocategoria.`,
-        },
-        { status: 400 }
+      throw new DatiNonValidi(
+        inUse === 1
+          ? `Non puoi eliminare "${nome}": un ausilio la usa ancora. Cambia prima la sua sottocategoria.`
+          : `Non puoi eliminare "${nome}": ${inUse} ausili la usano ancora. Cambia prima la loro sottocategoria.`
       );
     }
-    await removeSottocategoria(categoria, nome);
     // Non lasciare una tariffa "orfana" agganciata a una sottocategoria che
     // da Impostazioni risulta non esistere più.
     await removeTariffa(categoria, nome);
+    await removeSottocategoria(categoria, nome);
     registraAttivita(req, { azione: "Sottocategoria eliminata", oggetto: `${categoria} · ${nome}` });
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, catalogo: await catalogoAggiornato() });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    return rispostaErrore(err);
   }
 }

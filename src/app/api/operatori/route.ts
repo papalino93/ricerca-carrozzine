@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireBasicAuth } from "@/lib/basic-auth";
 import { registraAttivita } from "@/lib/attivita";
+import { requireBasicAuth } from "@/lib/basic-auth";
+import { leggiCorpo, nomeEsistente, rispostaErrore } from "@/lib/impostazioni-validazione";
 import { addOperatore, listOperatori, removeOperatore } from "@/lib/operatori";
 
 export const runtime = "nodejs";
@@ -11,7 +12,7 @@ export async function GET() {
     const operatori = await listOperatori();
     return NextResponse.json({ operatori });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    return rispostaErrore(err);
   }
 }
 
@@ -21,12 +22,12 @@ export async function POST(req: NextRequest) {
   if (unauthorized) return unauthorized;
 
   try {
-    const { nome } = (await req.json()) as { nome: string };
+    const { nome } = await leggiCorpo(req);
     const operatori = await addOperatore(nome);
-    registraAttivita(req, { azione: "Operatore aggiunto", oggetto: nome.trim() });
+    registraAttivita(req, { azione: "Operatore aggiunto", oggetto: String(nome).trim() });
     return NextResponse.json({ operatori });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+    return rispostaErrore(err);
   }
 }
 
@@ -35,14 +36,11 @@ export async function DELETE(req: NextRequest) {
   if (unauthorized) return unauthorized;
 
   try {
-    const nome = req.nextUrl.searchParams.get("nome");
-    if (!nome) {
-      return NextResponse.json({ error: "Nome obbligatorio" }, { status: 400 });
-    }
+    const nome = nomeEsistente(req.nextUrl.searchParams.get("nome"), "Nome");
     const operatori = await removeOperatore(nome);
     registraAttivita(req, { azione: "Operatore tolto", oggetto: nome });
     return NextResponse.json({ operatori });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    return rispostaErrore(err);
   }
 }

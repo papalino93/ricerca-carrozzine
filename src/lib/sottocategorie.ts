@@ -1,4 +1,5 @@
 import "server-only";
+import { DatiNonValidi } from "./impostazioni-validazione";
 import { readSheet, writeSheet } from "./sheets";
 
 const TAB = "Sottocategorie";
@@ -45,11 +46,11 @@ export async function listSottocategorie(categoria?: string): Promise<Sottocateg
 export async function addSottocategoria(categoria: string, nome: string): Promise<SottocategoriaRow[]> {
   const cleanCat = categoria.trim();
   const cleanNome = nome.trim();
-  if (!cleanCat) throw new Error("La categoria è obbligatoria");
-  if (!cleanNome) throw new Error("Il nome della sottocategoria è obbligatorio");
+  if (!cleanCat) throw new DatiNonValidi("La categoria è obbligatoria");
+  if (!cleanNome) throw new DatiNonValidi("Il nome della sottocategoria è obbligatorio");
   const all = await readAll();
   if (all.some((r) => sameKey(r, { categoria: cleanCat, nome: cleanNome }))) {
-    throw new Error(`Esiste già la sottocategoria "${cleanNome}" in "${cleanCat}"`);
+    throw new DatiNonValidi(`Esiste già la sottocategoria "${cleanNome}" in "${cleanCat}"`);
   }
   const next = [...all, { categoria: cleanCat, nome: cleanNome }];
   await saveAll(next);
@@ -66,12 +67,12 @@ export async function renameSottocategoria(
   nuovoNome: string
 ): Promise<SottocategoriaRow[]> {
   const cleanNuovo = nuovoNome.trim();
-  if (!cleanNuovo) throw new Error("Il nuovo nome è obbligatorio");
+  if (!cleanNuovo) throw new DatiNonValidi("Il nuovo nome è obbligatorio");
   const all = await readAll();
   const idx = all.findIndex((r) => sameKey(r, { categoria, nome }));
-  if (idx < 0) throw new Error(`Sottocategoria "${nome}" non trovata in "${categoria}"`);
+  if (idx < 0) throw new DatiNonValidi(`Sottocategoria "${nome}" non trovata in "${categoria}"`);
   if (all.some((r, i) => i !== idx && sameKey(r, { categoria, nome: cleanNuovo }))) {
-    throw new Error(`Esiste già la sottocategoria "${cleanNuovo}" in "${categoria}"`);
+    throw new DatiNonValidi(`Esiste già la sottocategoria "${cleanNuovo}" in "${categoria}"`);
   }
   all[idx] = { ...all[idx], nome: cleanNuovo };
   await saveAll(all);
@@ -83,4 +84,19 @@ export async function removeSottocategoria(categoria: string, nome: string): Pro
   const next = all.filter((r) => !sameKey(r, { categoria, nome }));
   await saveAll(next);
   return next;
+}
+
+/** Elimina in una sola scrittura tutte le sottocategorie di una categoria. */
+export async function removeSottocategorieDiCategoria(categoria: string): Promise<void> {
+  const all = await readAll();
+  const next = all.filter((r) => r.categoria.trim().toLowerCase() !== categoria.trim().toLowerCase());
+  if (next.length !== all.length) await saveAll(next);
+}
+
+/** Segue il nuovo nome della categoria (vedi PATCH in api/categorie). */
+export async function renameCategoriaInSottocategorie(categoria: string, nuovoNome: string): Promise<void> {
+  const all = await readAll();
+  const cat = categoria.trim().toLowerCase();
+  if (!all.some((r) => r.categoria.trim().toLowerCase() === cat)) return;
+  await saveAll(all.map((r) => (r.categoria.trim().toLowerCase() === cat ? { ...r, categoria: nuovoNome } : r)));
 }

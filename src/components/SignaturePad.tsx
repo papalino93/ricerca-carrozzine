@@ -1,10 +1,49 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import "@/app/styles/noleggi.css";
 
 interface SignaturePadProps {
   label: string;
   onChange: (dataUrl: string | null) => void;
+}
+
+/** Sotto questa lunghezza complessiva (in pixel dello schermo) un segno è un
+ * tocco per sbaglio, non una firma: non finisce sul documento. */
+const LUNGHEZZA_MINIMA = 40;
+
+/** La firma ritagliata al tratto, con un piccolo margine: esportando il
+ * riquadro intero, sul PDF la firma usciva minuscola in mezzo al vuoto. */
+function esportaRitagliata(canvas: HTMLCanvasElement): string | null {
+  const ctx = canvas.getContext("2d");
+  if (!ctx || canvas.width === 0 || canvas.height === 0) return null;
+  const { width, height } = canvas;
+  const px = ctx.getImageData(0, 0, width, height).data;
+  let x0 = width;
+  let y0 = height;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (px[(y * width + x) * 4 + 3] > 0) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  if (x1 < 0) return null;
+  const m = 6;
+  x0 = Math.max(0, x0 - m);
+  y0 = Math.max(0, y0 - m);
+  x1 = Math.min(width - 1, x1 + m);
+  y1 = Math.min(height - 1, y1 + m);
+  const out = document.createElement("canvas");
+  out.width = x1 - x0 + 1;
+  out.height = y1 - y0 + 1;
+  out.getContext("2d")?.drawImage(canvas, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  return out.toDataURL("image/png");
 }
 
 // Riquadro di firma touch/mouse, senza librerie esterne: un canvas con gli
@@ -13,14 +52,18 @@ interface SignaturePadProps {
 // vuota che sembrerebbe una firma valida ma non lo è.
 export function SignaturePad({ label, onChange }: SignaturePadProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const drawingRef = useRef(false);
-  /** Come `empty`, ma leggibile dentro l'effetto di ridimensionamento senza
+  /** Il dito (o il mouse) che sta firmando: gli altri tocchi, tipicamente il
+   * palmo appoggiato sullo schermo, vanno ignorati. */
+  const pointerRef = useRef<number | null>(null);
+  const lastRef = useRef({ x: 0, y: 0 });
+  const lunghezzaRef = useRef(0);
+  /** Come `stato`, ma leggibile dentro l'effetto di ridimensionamento senza
    * doverlo far ripartire a ogni tratto. */
   const drawnRef = useRef(false);
   /** Copia della firma in attesa di essere ridisegnata dopo un
    * ridimensionamento: vedi il commento in setup(). */
   const pendingRef = useRef<string | null>(null);
-  const [empty, setEmpty] = useState(true);
+  const [stato, setStato] = useState<"vuota" | "breve" | "firmata">("vuota");
 
   // Il canvas ha due misure: quella su schermo (CSS) e quella della sua
   // immagine interna. Devono restare allineate, altrimenti il tratto esce
@@ -38,9 +81,8 @@ export function SignaturePad({ label, onChange }: SignaturePadProps) {
     function setup() {
       if (!canvas || !vivo) return;
       const ratio = window.devicePixelRatio || 1;
-      const rect = canvas.getBoundingClientRect();
-      const w = Math.round(rect.width * ratio);
-      const h = Math.round(rect.height * ratio);
+      const w = Math.round(canvas.clientWidth * ratio);
+      const h = Math.round(canvas.clientHeight * ratio);
       if (w === 0 || h === 0) return;
       if (canvas.width === w && canvas.height === h) return;
 
@@ -65,20 +107,23 @@ export function SignaturePad({ label, onChange }: SignaturePadProps) {
       // setTransform e non scale: scale si somma a ogni chiamata, e alla
       // seconda il tratto verrebbe disegnato al doppio della scala.
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.4;
       ctx.lineCap = "round";
+      ctx.lineJoin = "round";
       ctx.strokeStyle = "#17301b";
-      drawingRef.current = false;
+      pointerRef.current = null;
 
       if (precedente) {
         const img = new Image();
         img.onload = () => {
-          if (!vivo || !canvas) return;
-          // Riadattata alla nuova larghezza: la firma resta la stessa, solo
-          // ridimensionata come il riquadro che la contiene.
-          ctx.drawImage(img, 0, 0, rect.width, rect.height);
+          // pendingRef vuoto = nel frattempo è stato premuto "Cancella".
+          if (!vivo || !canvas || pendingRef.current !== precedente) return;
+          // Stesse proporzioni di prima, rimpicciolita solo se non ci sta:
+          // adattarla alla nuova larghezza la deformava.
+          const k = Math.min(1, w / img.width, h / img.height) / ratio;
+          ctx.drawImage(img, 0, 0, img.width * k, img.height * k);
           pendingRef.current = null;
-          onChange(canvas.toDataURL("image/png"));
+          if (lunghezzaRef.current >= LUNGHEZZA_MINIMA) onChange(esportaRitagliata(canvas));
         };
         img.onerror = () => {
           pendingRef.current = null;
@@ -96,37 +141,51 @@ export function SignaturePad({ label, onChange }: SignaturePadProps) {
     };
   }, [onChange]);
 
-  function pos(e: React.PointerEvent<HTMLCanvasElement>) {
-    const rect = e.currentTarget.getBoundingClientRect();
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  function pos(clientX: number, clientY: number) {
+    const canvas = canvasRef.current!;
+    const rect = canvas.getBoundingClientRect();
+    // clientLeft/clientTop: il disegno parte dentro il bordo del riquadro.
+    return { x: clientX - rect.left - canvas.clientLeft, y: clientY - rect.top - canvas.clientTop };
   }
 
   function handlePointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
     const ctx = canvasRef.current?.getContext("2d");
-    if (!ctx) return;
+    if (!ctx || pointerRef.current !== null || e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    drawingRef.current = true;
-    const { x, y } = pos(e);
+    pointerRef.current = e.pointerId;
+    const p = pos(e.clientX, e.clientY);
+    lastRef.current = p;
     ctx.beginPath();
-    ctx.moveTo(x, y);
+    ctx.moveTo(p.x, p.y);
+    // Un punto al primo tocco: senza, il puntino di una "i" non si vedeva.
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    drawnRef.current = true;
+    if (stato === "vuota") setStato("breve");
   }
 
   function handlePointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
-    if (!drawingRef.current) return;
+    if (pointerRef.current !== e.pointerId) return;
     const ctx = canvasRef.current?.getContext("2d");
     if (!ctx) return;
-    const { x, y } = pos(e);
-    ctx.lineTo(x, y);
+    // I punti intermedi che il browser accorpa in un solo evento: senza, una
+    // firma veloce col dito esce a segmenti spezzati.
+    const eventi = e.nativeEvent.getCoalescedEvents?.() ?? [];
+    for (const ev of eventi.length ? eventi : [e.nativeEvent]) {
+      const p = pos(ev.clientX, ev.clientY);
+      lunghezzaRef.current += Math.hypot(p.x - lastRef.current.x, p.y - lastRef.current.y);
+      lastRef.current = p;
+      ctx.lineTo(p.x, p.y);
+    }
     ctx.stroke();
-    drawnRef.current = true;
-    if (empty) setEmpty(false);
+    if (stato !== "firmata" && lunghezzaRef.current >= LUNGHEZZA_MINIMA) setStato("firmata");
   }
 
-  function handlePointerUp() {
-    if (!drawingRef.current) return;
-    drawingRef.current = false;
+  function handlePointerUp(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (pointerRef.current !== e.pointerId) return;
+    pointerRef.current = null;
     const canvas = canvasRef.current;
-    if (canvas && drawnRef.current) onChange(canvas.toDataURL("image/png"));
+    if (canvas && lunghezzaRef.current >= LUNGHEZZA_MINIMA) onChange(esportaRitagliata(canvas));
   }
 
   function handleClear() {
@@ -136,27 +195,41 @@ export function SignaturePad({ label, onChange }: SignaturePadProps) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     drawnRef.current = false;
     pendingRef.current = null;
-    setEmpty(true);
+    lunghezzaRef.current = 0;
+    pointerRef.current = null;
+    setStato("vuota");
     onChange(null);
   }
 
   return (
-    <div className="field">
-      <label>{label}</label>
-      <canvas
-        ref={canvasRef}
-        className="signature-pad"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerLeave={handlePointerUp}
-        /* Su iOS un secondo dito o una gesture di sistema annulla il tratto
-           in corso: senza questo il pad resterebbe convinto di star ancora
-           disegnando e il tocco successivo continuerebbe la stessa linea. */
-        onPointerCancel={handlePointerUp}
-      />
-      <div className="card-actions" style={{ marginTop: 6 }}>
-        <button type="button" className="btn" onClick={handleClear} disabled={empty}>
+    <div className={`field nol-sign ${stato === "firmata" ? "is-signed" : ""}`}>
+      <span className="nol-label">{label}</span>
+      <div className="nol-sign-canvas">
+        <canvas
+          ref={canvasRef}
+          className="signature-pad"
+          role="img"
+          aria-label={`${label}: riquadro per firmare col dito, la penna o il mouse`}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          /* Su iOS un secondo dito o una gesture di sistema annulla il tratto
+             in corso: senza questo il pad resterebbe convinto di star ancora
+             disegnando e il tocco successivo continuerebbe la stessa linea. */
+          onPointerCancel={handlePointerUp}
+        />
+        {stato === "vuota" ? <span className="nol-sign-hint">Firma qui</span> : null}
+        <span className="nol-sign-line" />
+      </div>
+      <div className="nol-sign-foot">
+        <span className="nol-sign-status" role="status">
+          {stato === "firmata"
+            ? "Firma acquisita"
+            : stato === "breve"
+              ? "Tratto troppo breve: non vale come firma"
+              : "Non firmato"}
+        </span>
+        <button type="button" className="btn" onClick={handleClear} disabled={stato === "vuota"}>
           Cancella firma
         </button>
       </div>

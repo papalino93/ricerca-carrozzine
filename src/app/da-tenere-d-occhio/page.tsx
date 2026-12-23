@@ -1,88 +1,137 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { listDevices } from "@/lib/devices";
+import { listClients } from "@/lib/clients";
 import { listCommesse } from "@/lib/commesse";
-import { buildWatchGroups } from "@/lib/watchlist";
+import { listDevices } from "@/lib/devices";
+import { leggi } from "@/lib/home";
+import { AMBITO_LABEL, buildWatchGroups, watchGroupLabel } from "@/lib/watchlist";
+import { DeskRefresh } from "@/components/DeskRefresh";
 import { FrontBar } from "@/components/FrontBar";
+import { hrefGruppo, posizioni, WatchTitolo, WatchVoce } from "@/components/WatchList";
+import "@/app/styles/home.css";
 
 export const dynamic = "force-dynamic";
 
+export const metadata: Metadata = { title: "Da tenere d'occhio — Medical Center" };
+
 /** Elenco completo di "Da tenere d'occhio", senza il tetto per gruppo che
- * la home applica per non superare l'altezza delle quattro card (vedi
- * PREVIEW_CAP in app/page.tsx). Stesso raggruppamento, stesso ordine. */
+ * applica la home, con in più cosa fare per ogni gruppo e il telefono di chi
+ * va sentito. */
 export default async function DaTenereDOcchioPage({
   searchParams,
 }: {
-  searchParams: Promise<{ gruppo?: string }>;
+  searchParams: Promise<{ gruppo?: string | string[] }>;
 }) {
-  const { gruppo } = await searchParams;
-  const [devicesR, commesseR] = await Promise.all([
-    listDevices().then(
-      (v) => ({ ok: true as const, v }),
-      () => ({ ok: false as const, v: [] as Awaited<ReturnType<typeof listDevices>> })
-    ),
-    listCommesse().then(
-      (v) => ({ ok: true as const, v }),
-      () => ({ ok: false as const, v: [] as Awaited<ReturnType<typeof listCommesse>> })
-    ),
+  const [{ gruppo }, devices, commesse, clients] = await Promise.all([
+    searchParams,
+    leggi(listDevices(), []),
+    leggi(listCommesse(), []),
+    // Solo per recuperare i telefoni mancanti: se fallisce si vede lo stesso
+    // tutto il resto, quindi non conta come elenco incompleto.
+    leggi(listClients(), []),
   ]);
 
-  const datiParziali = !devicesR.ok || !commesseR.ok;
-  const groups = buildWatchGroups(devicesR.v, commesseR.v);
-  const selectedGroup = groups.find((g) => g.key === gruppo);
-  const visibleGroups = selectedGroup ? [selectedGroup] : groups;
-  const total = visibleGroups.reduce((n, g) => n + g.rows.length, 0);
+  const parziale = !devices.ok || !commesse.ok;
+  const groups = buildWatchGroups(devices.v, commesse.v, clients.v);
+  const totale = groups.reduce((n, g) => n + g.rows.length, 0);
+
+  // Un gruppo valido ma vuoto (l'ultima voce appena sistemata) va detto:
+  // mostrare al suo posto tutti gli altri sembrerebbe un filtro rotto.
+  const chiave = typeof gruppo === "string" ? gruppo : undefined;
+  const filtro = watchGroupLabel(chiave);
+  const visibili = filtro ? groups.filter((g) => g.key === chiave) : groups;
 
   return (
     <>
       <FrontBar />
-      <div className="wrap">
+      <DeskRefresh />
+      <div className="wrap wide watch-page">
         <header className="page-header">
           <h1>Da tenere d&apos;occhio</h1>
           <p className="sub">
-            {datiParziali
-              ? "Elenco non disponibile: Google Sheets non risponde."
-              : total > 0
-                ? selectedGroup
-                  ? `${selectedGroup.label}: ${total} posizioni.`
-                  : `${total} posizioni su cui c'è qualcosa da fare.`
-                : "Nessuna scadenza né magazzino fermo al momento."}
+            {totale > 0
+              ? `${posizioni(totale)} su cui c'è qualcosa da fare.`
+              : parziale
+                ? "Elenco non disponibile."
+                : "Niente da sistemare al momento."}
           </p>
-          {selectedGroup ? (
-            <Link href="/da-tenere-d-occhio" className="desk-watch-back">
-              ← Tutte le categorie
-            </Link>
-          ) : null}
         </header>
 
-        {total > 0 ? (
-          <div className="desk-watch desk-watch-full">
-            {visibleGroups.map((g) => (
-              <div key={g.key}>
-                <div className={`desk-watch-group ${g.tone}`}>
-                  <span className="dot" aria-hidden="true" />
-                  {g.label}
-                  <span className="count">{g.rows.length}</span>
-                </div>
-                <ul>
-                  {g.rows.map((r, i) => (
-                    <li key={`${r.code}-${i}`}>
-                      <Link href={r.href}>
-                        <span className="desk-watch-code">{r.code}</span>
-                        <span className="desk-watch-who">
-                          <span className="desk-watch-cat">{r.cat}</span>
-                          {r.rest ? <span className="desk-watch-rest">{r.rest}</span> : null}
-                        </span>
-                        {g.showWhen ? (
-                          <span className={`desk-watch-when${r.urgent ? " urgent" : ""}`}>{r.when}</span>
-                        ) : null}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
+        {parziale ? (
+          <div className="banner error" role="alert">
+            {devices.ok
+              ? "Google Sheets non ha risposto sulle commesse: qui sotto ci sono solo gli ausili."
+              : commesse.ok
+                ? "Google Sheets non ha risposto sugli ausili: qui sotto ci sono solo le commesse."
+                : "Google Sheets non risponde: ricarica la pagina fra qualche istante."}
           </div>
         ) : null}
+
+        {groups.length > 0 ? (
+          <nav className="watch-filters" aria-label="Filtra per motivo">
+            <Link
+              href="/da-tenere-d-occhio"
+              replace
+              scroll={false}
+              prefetch={false}
+              className={filtro ? "" : "active"}
+              aria-current={filtro ? undefined : "page"}
+            >
+              Tutto <span>{totale}</span>
+            </Link>
+            {groups.map((g) => (
+              <Link
+                key={g.key}
+                href={hrefGruppo(g.key)}
+                replace
+                scroll={false}
+                prefetch={false}
+                className={g.key === chiave ? "active" : ""}
+                aria-current={g.key === chiave ? "page" : undefined}
+              >
+                {g.label} <span>{g.rows.length}</span>
+              </Link>
+            ))}
+          </nav>
+        ) : null}
+
+        {visibili.length === 0 && !parziale ? (
+          <div className="home-watch-ok">
+            {filtro ? (
+              <>
+                <b>{filtro}: niente al momento.</b>{" "}
+                {totale > 0 ? <Link href="/da-tenere-d-occhio">Vedi tutto il resto</Link> : null}
+              </>
+            ) : (
+              <>
+                <b>Tutto in ordine.</b> Nessun rientro in scadenza, nessuna commessa ferma e nessun
+                ausilio da sistemare.
+              </>
+            )}
+          </div>
+        ) : null}
+
+        {(["clienti", "magazzino"] as const).map((ambito) => {
+          const suoi = visibili.filter((g) => g.ambito === ambito);
+          return suoi.length > 0 ? (
+            <section key={ambito} className="watch-band">
+              <h2>{AMBITO_LABEL[ambito]}</h2>
+              {suoi.map((g) => (
+                <div key={g.key} className={`watch-card watch-${g.tone}`}>
+                  <h3 className="watch-head">
+                    <WatchTitolo g={g} />
+                  </h3>
+                  <p className="watch-azione">{g.azione}</p>
+                  <ul>
+                    {g.rows.map((r) => (
+                      <WatchVoce key={`${r.cat}-${r.code}`} r={r} estesa />
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </section>
+          ) : null;
+        })}
       </div>
     </>
   );

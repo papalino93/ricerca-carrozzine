@@ -13,6 +13,7 @@ import {
 } from "@/lib/fascicoli-testi";
 import {
   Check,
+  CheckBox,
   DocFooter,
   DocHeader,
   DocTitleBlock,
@@ -22,7 +23,10 @@ import {
   fmtEuro,
   INK_SOFT,
   LINE,
+  Paragrafo,
+  RigaFirma,
   sharedStyles,
+  TestoLungo,
 } from "./shared";
 import { FlussogrammaSvg } from "./FlussogrammaSvg";
 
@@ -35,18 +39,27 @@ export interface FascicoloDocumentProps {
    * gli altri tre tipi di stampa non li includono mai. I PDF allegati non
    * passano da qui — vengono uniti a livello di byte dopo il rendering
    * (vedi la route /documento, che usa pdf-lib). */
-  allegatiImmagini?: { dataUri: string; etichetta: string }[];
+  allegatiImmagini?: {
+    /** null se l'immagine salvata non è più leggibile: la pagina resta, con un avviso. */
+    dataUri: string | null;
+    etichetta: string;
+  }[];
 }
 
 const styles = StyleSheet.create({
+  faseNumero: { width: "6%", padding: 5, fontSize: 7.5 },
+  faseNome: { width: "38%", padding: 5, fontSize: 7.5 },
+  faseControlli: { width: "30%", padding: 5, fontSize: 7.5, color: INK_SOFT },
+  faseEsito: { width: "26%", padding: 5, flexDirection: "row", alignItems: "center" },
+  faseEsitoText: { flex: 1, fontSize: 7.5 },
   allegatoHeadRow: { flexDirection: "row", backgroundColor: "#f2f5f0", borderBottomWidth: 1, borderBottomColor: LINE },
   allegatoHeadText: { fontSize: 7.5, fontWeight: 700, color: INK_SOFT, textTransform: "uppercase", padding: 5 },
-  allegatoCellFase: { width: "24%", padding: 5, fontSize: 7.5, fontWeight: 700 },
-  allegatoCellDescrizione: { width: "22%", padding: 5, fontSize: 7.5, borderLeftWidth: 1, borderLeftColor: LINE },
-  allegatoCellDocumenti: { width: "42%", padding: 5, fontSize: 7.5, color: INK_SOFT, borderLeftWidth: 1, borderLeftColor: LINE },
-  allegatoCellResp: { width: "12%", padding: 5, fontSize: 7.5, borderLeftWidth: 1, borderLeftColor: LINE },
-  allegatoImage: { maxWidth: "100%", maxHeight: 650, objectFit: "contain", marginTop: 10 },
+  allegatoImage: { maxWidth: "100%", maxHeight: 590, objectFit: "contain", marginTop: 10 },
 });
+
+function misura(n: number | null, unita: string): string {
+  return n == null ? "—" : `${String(n).replace(".", ",")} ${unita}`;
+}
 
 /**
  * Stampa interna completa: TUTTO il fascicolo, per l'archiviazione su
@@ -76,7 +89,7 @@ export function FascicoloDocument({ settings, cliente, fascicolo, allegatiImmagi
         <DocFooter left={footerLeft} />
 
         <DocTitleBlock
-          title="Fascicolazione plantare — stampa interna completa"
+          title="Fascicolazione plantare — stampa interna"
           fascicoloNumero={fascicolo.numero}
           stato={FASCICOLO_STATO_LABEL[fascicolo.stato]}
         />
@@ -87,7 +100,7 @@ export function FascicoloDocument({ settings, cliente, fascicolo, allegatiImmagi
           <Field label="Nome e cognome" value={nomeCompleto} />
           <Field label="Codice fiscale" value={cliente.codiceFiscale || "—"} />
           <Field label="Residente in" value={indirizzoCompleto || "—"} />
-          <Field label="Nato/a il" value={fmtDate(cliente.dataNascita)} />
+          <Field label="Nato/a il" value={[fmtDate(cliente.dataNascita), cliente.luogoNascita].filter(Boolean).join(" · ")} />
           <Field label="Recapiti" value={telefono || "—"} />
           <Field label="N. commessa" value={fascicolo.commessa || fascicolo.numero} />
           <FieldLast label="Data ordine" value={fmtDate(c.prescrizione.dataOrdine)} />
@@ -96,12 +109,14 @@ export function FascicoloDocument({ settings, cliente, fascicolo, allegatiImmagi
           <Field label="Materiale richiesto" value={`${c.prescrizione.quantita} — ${c.prescrizione.descrizioneMateriale}`} />
           <FieldLast label="Importo (IVA inclusa)" value={fmtEuro(c.prescrizione.importo)} />
         </View>
-        <Check checked={c.prescrizione.dispositivoDetraibile} label="Dispositivo medico detraibile" />
+        <View style={{ marginTop: 6 }}>
+          <Check checked={c.prescrizione.dispositivoDetraibile} label="Dispositivo medico detraibile" />
+        </View>
 
         {/* 2 · ANAMNESI */}
         <Text style={sharedStyles.sectionLabel}>2 · Anamnesi e caratteristiche somatiche</Text>
         <View style={sharedStyles.table}>
-          <Field label="Altezza / Peso" value={`${c.anamnesi.altezzaCm ?? "—"} cm · ${c.anamnesi.pesoKg ?? "—"} kg`} />
+          <Field label="Altezza / Peso" value={`${misura(c.anamnesi.altezzaCm, "cm")} · ${misura(c.anamnesi.pesoKg, "kg")}`} />
           <Field label="Patologia correlata al dispositivo" value={c.anamnesi.patologiaCorrelata || "—"} />
           <Field label="Altre patologie" value={c.anamnesi.altrePatologie || "—"} />
           <FieldLast
@@ -115,7 +130,7 @@ export function FascicoloDocument({ settings, cliente, fascicolo, allegatiImmagi
         <Check checked={c.prescrizione.richiestaMedica} label={`Richiesta medica${c.prescrizione.medicoPrescrittore ? ` — ${c.prescrizione.medicoPrescrittore}` : ""}`} />
         <Check checked={c.prescrizione.documentazioneDiagnostica} label="Documentazione diagnostica presentata" />
         {c.prescrizione.praticaAsl ? (
-          <Check checked label={`Pratica ASL/SSN — autorizzazione n. ${c.prescrizione.autorizzazioneAslNumero || "—"}`} />
+          <Check checked label={`Pratica ASL/SSN${c.prescrizione.autorizzazioneAslNumero ? ` — autorizzazione n. ${c.prescrizione.autorizzazioneAslNumero}` : ""}`} />
         ) : null}
         {c.prescrizione.note ? <Text style={sharedStyles.para}>Note: {c.prescrizione.note}</Text> : null}
         <Text style={[sharedStyles.legalTitle, { fontSize: 8, marginTop: 8, marginBottom: 2 }]}>
@@ -129,11 +144,11 @@ export function FascicoloDocument({ settings, cliente, fascicolo, allegatiImmagi
 
         {/* 4 · ESAME DEL PIEDE */}
         <View>
-          <Text style={sharedStyles.sectionLabel}>4 · Scheda rilevazione obiettiva</Text>
+          <Text style={sharedStyles.sectionLabel} minPresenceAhead={90}>4 · Scheda rilevazione obiettiva</Text>
           {c.esamePiede.motivoVisita ? <Text style={sharedStyles.para}>Motivo della visita: {c.esamePiede.motivoVisita}</Text> : null}
           {c.esamePiede.numeroPiede ? <Text style={sharedStyles.para}>Numero di scarpa: {c.esamePiede.numeroPiede}</Text> : null}
           {c.esamePiede.note ? <Text style={sharedStyles.para}>Note: {c.esamePiede.note}</Text> : null}
-          <View style={sharedStyles.twoCol}>
+          <View style={sharedStyles.twoCol} wrap={false}>
             {(["sinistro", "destro"] as const).map((lato) => {
               const l = c.esamePiede[lato];
               const righe = [
@@ -186,9 +201,9 @@ export function FascicoloDocument({ settings, cliente, fascicolo, allegatiImmagi
           {/* 5 · PIANO APPUNTAMENTI — condivide la pagina con la 4 se c'è
               spazio: sono entrambe brevi, un break dedicato le avrebbe solo
               separate senza motivo. */}
-          <Text style={sharedStyles.sectionLabel}>5 · Piano appuntamenti</Text>
-          <View style={sharedStyles.table}>
-            <Field label="1° appuntamento (baropodometria+calco)" value={fmtDate(c.consegna.dataPrimoAppuntamento)} />
+          <Text style={sharedStyles.sectionLabel} minPresenceAhead={110}>5 · Piano appuntamenti</Text>
+          <View style={sharedStyles.table} wrap={false}>
+            <Field label="1° appuntamento (baropodometria + calco)" value={fmtDate(c.consegna.dataPrimoAppuntamento)} />
             <Field
               label="Prova/consegna prevista"
               value={`${fmtDate(c.consegna.dataConsegnaPrevista)}${c.consegna.oraConsegna ? ` alle ${c.consegna.oraConsegna}` : ""}`}
@@ -199,7 +214,7 @@ export function FascicoloDocument({ settings, cliente, fascicolo, allegatiImmagi
         </View>
 
         {/* 6 · DICHIARAZIONE DI CONFORMITÀ */}
-        <View>
+        <View wrap={false}>
           <Text style={sharedStyles.sectionLabel}>6 · Dichiarazione di conformità — Regolamento (UE) 2017/745</Text>
           <Text style={sharedStyles.para}>{DICHIARAZIONE_CONFORMITA_TESTO}</Text>
           <Text style={[sharedStyles.para, { marginTop: 6 }]}>
@@ -207,21 +222,17 @@ export function FascicoloDocument({ settings, cliente, fascicolo, allegatiImmagi
             {"\n"}
             {ATTESTAZIONE_FABBRICANTE.fabbricante}
           </Text>
-          <View style={sharedStyles.signatureRow}>
-            <View style={sharedStyles.signatureBlock}>
-              <View style={sharedStyles.signatureLine} />
-              <Text style={sharedStyles.signatureLabel}>Firma della direzione</Text>
-            </View>
-            <View style={sharedStyles.signatureBlock}>
-              <Text style={[sharedStyles.metaValue, { textAlign: "center" }]}>Scandicci, {fmtDate(c.prescrizione.dataOrdine)}</Text>
-            </View>
-          </View>
+          <RigaFirma
+            dicitura="Firma della direzione"
+            data={`Scandicci, ${fmtDate(c.prescrizione.dataOrdine)}`}
+            firma={settings.firmaDirezioneUrl}
+          />
         </View>
 
         {/* 7 · SCHEDA DI PRODUZIONE */}
         <View>
-          <Text style={sharedStyles.sectionLabel}>7 · Scheda di produzione — Commessa</Text>
-          <View style={sharedStyles.table}>
+          <Text style={sharedStyles.sectionLabel} minPresenceAhead={230}>7 · Scheda di produzione — Commessa</Text>
+          <View style={sharedStyles.table} wrap={false}>
             <Field label="Nome dispositivo" value={fascicolo.tipoDispositivo} />
             <Field label="Codice" value={c.produzione.codice || "—"} />
             <Field label="Matricola" value={c.produzione.matricola || "—"} />
@@ -232,26 +243,32 @@ export function FascicoloDocument({ settings, cliente, fascicolo, allegatiImmagi
             <Field label="Data inizio lavori" value={fmtDate(c.produzione.dataInizioLavori)} />
             <FieldLast label="Data pronta consegna" value={fmtDate(c.produzione.dataProntaConsegna)} />
           </View>
+          {/* Se in fondo alla pagina non c'è posto per l'intestazione e un paio
+              di fasi, la tabella comincia nella successiva. */}
+          <View minPresenceAhead={80} />
           <View style={[sharedStyles.table, { marginTop: 8 }]}>
             <View style={styles.allegatoHeadRow}>
               <Text style={[styles.allegatoHeadText, { width: "6%" }]}>N.</Text>
-              <Text style={[styles.allegatoHeadText, { width: "34%" }]}>Fase</Text>
-              <Text style={[styles.allegatoHeadText, { width: "34%" }]}>Controlli</Text>
-              <Text style={[styles.allegatoHeadText, { width: "26%" }]}>Data / Operatore</Text>
+              <Text style={[styles.allegatoHeadText, { width: "38%" }]}>Fase</Text>
+              <Text style={[styles.allegatoHeadText, { width: "30%" }]}>Controlli</Text>
+              <Text style={[styles.allegatoHeadText, { width: "26%" }]}>Eseguita / Operatore</Text>
             </View>
             {c.produzione.fasi.map((f, i) => (
-              <View key={f.numero} style={i === c.produzione.fasi.length - 1 ? sharedStyles.rowLast : sharedStyles.row}>
-                <Text style={{ width: "6%", padding: 5, fontSize: 7.5 }}>{f.numero}</Text>
-                <Text style={{ width: "34%", padding: 5, fontSize: 7.5 }}>
+              <View key={f.numero} wrap={false} style={i === c.produzione.fasi.length - 1 ? sharedStyles.rowLast : sharedStyles.row}>
+                <Text style={styles.faseNumero}>{f.numero}</Text>
+                <Text style={styles.faseNome}>
                   {f.nome}
                   {f.note ? ` — ${f.note}` : ""}
                 </Text>
-                <Text style={{ width: "34%", padding: 5, fontSize: 7.5, color: INK_SOFT }}>{f.controlli}</Text>
-                <Text style={{ width: "26%", padding: 5, fontSize: 7.5 }}>
-                  {f.completata ? "✓ " : "— "}
-                  {fmtDate(f.data)}
-                  {f.operatore ? ` · ${f.operatore}` : ""}
-                </Text>
+                <Text style={styles.faseControlli}>{f.controlli}</Text>
+                <View style={styles.faseEsito}>
+                  <CheckBox checked={f.completata} />
+                  {/* La data per fase non si compila più, ma le schede più
+                      vecchie possono averla. */}
+                  <Text style={styles.faseEsitoText}>
+                    {[f.completata ? "" : "Non eseguita", f.data ? fmtDate(f.data) : "", f.operatore].filter(Boolean).join(" · ")}
+                  </Text>
+                </View>
               </View>
             ))}
           </View>
@@ -268,7 +285,7 @@ export function FascicoloDocument({ settings, cliente, fascicolo, allegatiImmagi
 
         {/* 8 · COMUNICAZIONE AVVENUTA CONSEGNA — solo per pratiche ASL/SSN */}
         {c.prescrizione.praticaAsl ? (
-          <View>
+          <View wrap={false}>
             <Text style={sharedStyles.sectionLabel}>8 · Comunicazione di avvenuta consegna</Text>
             <Text style={sharedStyles.para}>
               Con la presente si comunica che in data odierna è stato consegnato alla/al Sig.ra/Sig.{" "}
@@ -277,62 +294,44 @@ export function FascicoloDocument({ settings, cliente, fascicolo, allegatiImmagi
               materiale autorizzato
               {c.prescrizione.autorizzazioneAslNumero ? ` con pratica n. ${c.prescrizione.autorizzazioneAslNumero}` : ""}.
             </Text>
-            <View style={sharedStyles.signatureRow}>
-              <View style={sharedStyles.signatureBlock}>
-                <View style={sharedStyles.signatureLine} />
-                <Text style={sharedStyles.signatureLabel}>Firma per ricevuta</Text>
-              </View>
-              <View style={sharedStyles.signatureBlock}>
-                <Text style={[sharedStyles.metaValue, { textAlign: "center" }]}>Data {fmtDate(c.consegna.dataConsegnaPrevista)}</Text>
-              </View>
-            </View>
+            <RigaFirma dicitura="Firma per ricevuta" data={`Data ${fmtDate(c.consegna.dataConsegnaPrevista)}`} />
           </View>
-        ) : null}
+        ) : (
+          // Le sezioni seguono la numerazione del modello cartaceo: senza una
+          // riga qui, passare da 7 a 9 farebbe pensare a una pagina persa.
+          <View wrap={false}>
+            <Text style={sharedStyles.sectionLabel}>8 · Comunicazione di avvenuta consegna</Text>
+            <Text style={sharedStyles.para}>Non prevista: fornitura privata, senza pratica ASL/SSN.</Text>
+          </View>
+        )}
 
-        {/* 9 · CONDIZIONI GENERALI DI FORNITURA */}
-        <View>
-          <Text style={sharedStyles.sectionLabel}>9 · Condizioni generali di fornitura</Text>
-          <Text style={sharedStyles.para}>{CONDIZIONI_GENERALI_FORNITURA}</Text>
-        </View>
+        <TestoLungo titolo="9 · Condizioni generali di fornitura" testo={CONDIZIONI_GENERALI_FORNITURA} />
 
         {/* 10 · PRIVACY E CONSENSI */}
-        <View>
-          <Text style={sharedStyles.sectionLabel}>10 · Informativa privacy e consenso al trattamento dati</Text>
-          <Text style={sharedStyles.para}>{INFORMATIVA_PRIVACY_FASCICOLO}</Text>
+        <TestoLungo
+          titolo="10 · Informativa privacy e consenso al trattamento dati"
+          testo={INFORMATIVA_PRIVACY_FASCICOLO}
+        />
+        <View wrap={false}>
           <Check checked={c.consensi.consensoTrattamentoDati} label="Acconsento al trattamento dei miei dati personali e particolari alle condizioni previste nell'informativa" />
           <Check checked={c.consensi.presaVisioneInformativa} label="Presa visione dell'informativa privacy" />
           <Check checked={c.consensi.consensoDocumentazione} label="Consenso alla documentazione tecnica del dispositivo" />
-          <View style={sharedStyles.signatureRow}>
-            <View style={sharedStyles.signatureBlock}>
-              {c.consensi.firmaClienteUrl ? (
-                // eslint-disable-next-line jsx-a11y/alt-text
-                <Image style={sharedStyles.signatureImage} src={c.consensi.firmaClienteUrl} />
-              ) : (
-                <View style={sharedStyles.signatureLine} />
-              )}
-              <Text style={sharedStyles.signatureLabel}>Firma del cliente</Text>
-            </View>
-            <View style={sharedStyles.signatureBlock}>
-              <Text style={[sharedStyles.metaValue, { textAlign: "center" }]}>Data {fmtDate(c.consensi.dataConsenso)}</Text>
-            </View>
-          </View>
+          <RigaFirma
+            dicitura="Firma del cliente"
+            data={`Data ${fmtDate(c.consensi.dataConsenso)}`}
+            firma={c.consensi.firmaClienteUrl}
+          />
         </View>
 
         {/* 11 · NOTE INFORMATIVE / GARANZIA */}
         <View>
-          <Text style={sharedStyles.sectionLabel}>11 · Note informative, istruzioni per l&apos;uso e garanzia</Text>
-          <Text style={sharedStyles.legalTitle}>1 — Descrizione</Text>
-          <Text style={sharedStyles.para}>{NOTE_INFORMATIVE_USO.descrizione}</Text>
-          <Text style={sharedStyles.legalTitle}>2 — Indicazioni d&apos;uso</Text>
-          <Text style={sharedStyles.para}>{NOTE_INFORMATIVE_USO.indicazioniUso}</Text>
-          <Text style={sharedStyles.legalTitle}>3 — Come si usano</Text>
-          <Text style={sharedStyles.para}>{NOTE_INFORMATIVE_USO.comeSiUsano}</Text>
-          <Text style={sharedStyles.legalTitle}>4 — Controindicazioni</Text>
-          <Text style={sharedStyles.para}>{NOTE_INFORMATIVE_USO.controindicazioni}</Text>
-          <Text style={sharedStyles.legalTitle}>5 — Manutenzione e conservazione</Text>
-          <Text style={sharedStyles.para}>{NOTE_INFORMATIVE_USO.manutenzione}</Text>
-          <Text style={sharedStyles.legalTitle}>6 — Garanzia</Text>
-          <Text style={sharedStyles.para}>{NOTE_INFORMATIVE_USO.garanzia}</Text>
+          <Text style={sharedStyles.sectionLabel} minPresenceAhead={60}>11 · Note informative, istruzioni per l&apos;uso e garanzia</Text>
+          <Paragrafo titolo="1 — Descrizione" testo={NOTE_INFORMATIVE_USO.descrizione} />
+          <Paragrafo titolo="2 — Indicazioni d'uso" testo={NOTE_INFORMATIVE_USO.indicazioniUso} />
+          <Paragrafo titolo="3 — Come si usano" testo={NOTE_INFORMATIVE_USO.comeSiUsano} />
+          <Paragrafo titolo="4 — Controindicazioni" testo={NOTE_INFORMATIVE_USO.controindicazioni} />
+          <Paragrafo titolo="5 — Manutenzione e conservazione" testo={NOTE_INFORMATIVE_USO.manutenzione} />
+          <Paragrafo titolo="6 — Garanzia" testo={NOTE_INFORMATIVE_USO.garanzia} />
         </View>
 
         {/* ALLEGATO A — procedura aziendale fissa: solo se richiesto esplicitamente */}
@@ -358,8 +357,12 @@ export function FascicoloDocument({ settings, cliente, fascicolo, allegatiImmagi
           <DocHeader settings={settings} />
           <DocFooter left={footerLeft} />
           <Text style={sharedStyles.sectionLabel}>Allegato · {a.etichetta || `Immagine ${i + 1}`}</Text>
-          {/* eslint-disable-next-line jsx-a11y/alt-text */}
-          <Image style={styles.allegatoImage} src={a.dataUri} />
+          {a.dataUri ? (
+            // eslint-disable-next-line jsx-a11y/alt-text
+            <Image style={styles.allegatoImage} src={a.dataUri} />
+          ) : (
+            <Text style={sharedStyles.para}>Immagine non leggibile: va ricaricata dalla sezione Prescrizione.</Text>
+          )}
         </Page>
       ))}
     </Document>

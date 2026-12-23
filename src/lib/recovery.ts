@@ -2,7 +2,7 @@ import "server-only";
 import { createHash, createHmac, timingSafeEqual } from "crypto";
 import { listRecoverableAccounts } from "./users";
 
-const TOKEN_MAX_AGE_MS = 15 * 60 * 1000;
+export const TOKEN_MAX_AGE_MS = 15 * 60 * 1000;
 
 interface RecoveryPayload {
   username: string;
@@ -33,29 +33,44 @@ export function createRecoveryToken(username: string, version: string): string {
   return `${encoded}.${sign(encoded)}`;
 }
 
-export async function readValidRecoveryToken(token: string): Promise<RecoveryPayload | null> {
+function decodeRecoveryToken(token: string): RecoveryPayload | null {
   const [encoded, received] = token.split(".");
   if (!encoded || !received) return null;
-
   try {
-    const expected = sign(encoded);
     const a = Buffer.from(received, "utf8");
-    const b = Buffer.from(expected, "utf8");
+    const b = Buffer.from(sign(encoded), "utf8");
     if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-
     const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as RecoveryPayload;
-    if (!payload.username || !payload.version || payload.expiresAt <= Date.now()) return null;
+    return payload.username && payload.version && payload.expiresAt > Date.now() ? payload : null;
+  } catch {
+    return null;
+  }
+}
 
+/**
+ * Controlla il collegamento ricevuto per email. "verifica-fallita" vuol dire
+ * che Google Sheets non risponde: il collegamento potrebbe essere buono, e
+ * dire "scaduto" farebbe perdere tempo a chiederne un altro.
+ */
+export async function checkRecoveryToken(
+  token: string
+): Promise<{ username: string } | "non-valido" | "verifica-fallita"> {
+  const payload = decodeRecoveryToken(token);
+  if (!payload) return "non-valido";
+  try {
     const accounts = await listRecoverableAccounts();
     const current = accounts.find(
       (account) => account.username.toLowerCase() === payload.username.toLowerCase()
     );
     // Il token si annulla automaticamente appena la password cambia.
-    if (!current || current.version !== payload.version) return null;
-    return payload;
+    return current?.version === payload.version ? { username: current.username } : "non-valido";
   } catch {
-    return null;
+    return "verifica-fallita";
   }
+}
+
+export function recoveryConfigured(): boolean {
+  return Boolean(process.env.RESEND_API_KEY) && recoveryRecipients().length > 0;
 }
 
 export function recoveryRecipients(): string[] {

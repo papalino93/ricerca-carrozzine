@@ -1,430 +1,777 @@
 "use client";
 
+import "@/app/styles/impostazioni.css";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { networkErrorMessage, readJson } from "@/lib/fetch-json";
-import { useRef, useState } from "react";
+import { parseNumero } from "@/lib/importo";
+import { preparaImmagine } from "@/lib/riduci-immagine";
+import type { Catalogo } from "@/lib/catalogo";
 import type { CompanySettings } from "@/lib/settings";
-import type { AdminUser } from "@/lib/users";
-import type { Tariffa } from "@/lib/tariffe-types";
 import type { SnapshotStatus } from "@/lib/snapshot";
-import { UsersManager } from "./UsersManager";
+import type { AdminUser } from "@/lib/users";
+import { BackupManager, inRitardo } from "./BackupManager";
 import { CategoriesManager } from "./CategoriesManager";
-import { TariffeManager } from "./TariffeManager";
-import { BackupManager } from "./BackupManager";
-import { TwoFactorSettings } from "./TwoFactorSettings";
-import { OperatoriManager } from "./OperatoriManager";
-import { Toast } from "./Toast";
+import { useConfirm } from "./ConfirmDialog";
 import { LogoutButton } from "./LogoutButton";
+import { NumerazioneContratti } from "./NumerazioneContratti";
+import { OperatoriManager } from "./OperatoriManager";
+import { TariffeManager } from "./TariffeManager";
+import { Toast } from "./Toast";
+import { TwoFactorSettings } from "./TwoFactorSettings";
+import { useModificheNonSalvate } from "./useModificheNonSalvate";
+import { UsersManager } from "./UsersManager";
 
 interface SettingsClientProps {
-  initialSettings: CompanySettings;
-  initialUsers: AdminUser[];
-  initialCategories: string[];
-  initialTariffe: Tariffa[];
-  initialBackupStatus: SnapshotStatus;
+  schedaIniziale: string | null;
+  // null ovunque = lettura non riuscita (vedi page.tsx), non "vuoto".
+  initialSettings: CompanySettings | null;
+  initialUsers: AdminUser[] | null;
+  initialCatalogo: Catalogo | null;
+  initialBackupStatus: SnapshotStatus | null;
+  backupAutomaticoAttivo: boolean;
   currentUsername: string;
-  currentUserTwoFactorEnabled: boolean;
-  twoFactorUsernames: string[];
-  initialOperatori: string[];
+  mainUsername: string | null;
+  twoFactorUsernames: string[] | null;
+  initialOperatori: string[] | null;
 }
 
-type SettingsTab = "azienda" | "categorie" | "tariffe" | "fidelity" | "backup" | "utenti" | "sicurezza";
-
-const TABS: { key: SettingsTab; label: string }[] = [
+const TABS = [
   { key: "azienda", label: "Azienda" },
   { key: "categorie", label: "Categorie" },
   { key: "tariffe", label: "Tariffe" },
   { key: "fidelity", label: "Fidelity" },
+  { key: "utenti", label: "Utenti e operatori" },
+  { key: "sicurezza", label: "Il tuo accesso" },
   { key: "backup", label: "Backup" },
-  { key: "utenti", label: "Utenti" },
-  { key: "sicurezza", label: "Sicurezza" },
+] as const;
+
+type SettingsTab = (typeof TABS)[number]["key"];
+
+type CampoTesto =
+  | "ragioneSociale"
+  | "indirizzo"
+  | "partitaIva"
+  | "telefono"
+  | "condizioniGenerali"
+  | "informativaPrivacy"
+  | "regolamentoFedelta"
+  | "informativaPrivacyFedelta";
+type CampoNumero = "puntiPerEuro" | "sogliaPremioPunti" | "sogliaPremioEuro";
+type Campo = CampoTesto | CampoNumero;
+type Bozza = Record<Campo, string>;
+
+const DATI: Campo[] = ["ragioneSociale", "indirizzo", "partitaIva", "telefono"];
+const TESTI: Campo[] = ["condizioniGenerali", "informativaPrivacy"];
+const PUNTI: CampoNumero[] = ["puntiPerEuro", "sogliaPremioPunti", "sogliaPremioEuro"];
+const TESTI_FIDELITY: Campo[] = ["regolamentoFedelta", "informativaPrivacyFedelta"];
+
+const SCHEDA_DEI_CAMPI: { scheda: SettingsTab; campi: Campo[] }[] = [
+  { scheda: "azienda", campi: [...DATI, ...TESTI] },
+  { scheda: "fidelity", campi: [...PUNTI, ...TESTI_FIDELITY] },
 ];
 
+const NOMI_NUMERI: Record<CampoNumero, string> = {
+  puntiPerEuro: "Punti per ogni euro speso",
+  sogliaPremioPunti: "Punti necessari per il premio",
+  sogliaPremioEuro: "Valore del premio",
+};
+
+/** Tutto in testo, numeri compresi e con la virgola: con un numero vero
+ * nello stato, svuotare il campo per riscriverlo faceva comparire uno 0. */
+function inBozza(s: CompanySettings): Bozza {
+  const num = (n: number) => String(n).replace(".", ",");
+  return {
+    ragioneSociale: s.ragioneSociale,
+    indirizzo: s.indirizzo,
+    partitaIva: s.partitaIva,
+    telefono: s.telefono,
+    condizioniGenerali: s.condizioniGenerali,
+    informativaPrivacy: s.informativaPrivacy,
+    regolamentoFedelta: s.regolamentoFedelta,
+    informativaPrivacyFedelta: s.informativaPrivacyFedelta,
+    puntiPerEuro: num(s.puntiPerEuro),
+    sogliaPremioPunti: num(s.sogliaPremioPunti),
+    sogliaPremioEuro: num(s.sogliaPremioEuro),
+  };
+}
+
+/** Cifra di controllo della partita IVA italiana. Serve a un avviso, non a
+ * un blocco: potrebbe essere scritta con un prefisso o una nota accanto. */
+function partitaIvaDubbia(v: string): boolean {
+  const cifre = v.replace(/[\s.]/g, "").replace(/^IT/i, "");
+  if (!cifre) return false;
+  if (!/^\d{11}$/.test(cifre)) return true;
+  const somma = [...cifre].reduce((tot, c, i) => {
+    const n = Number(c) * (i % 2 === 1 ? 2 : 1);
+    return tot + (n > 9 ? n - 9 : n);
+  }, 0);
+  return somma % 10 !== 0;
+}
+
 export function SettingsClient({
+  schedaIniziale,
   initialSettings,
   initialUsers,
-  initialCategories,
-  initialTariffe,
+  initialCatalogo,
   initialBackupStatus,
+  backupAutomaticoAttivo,
   currentUsername,
-  currentUserTwoFactorEnabled,
+  mainUsername,
   twoFactorUsernames,
   initialOperatori,
 }: SettingsClientProps) {
-  const [tab, setTab] = useState<SettingsTab>("azienda");
-  const [settings, setSettings] = useState(initialSettings);
-  const [saving, setSaving] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [uploadingFirma, setUploadingFirma] = useState(false);
-  const firmaInputRef = useRef<HTMLInputElement>(null);
+  const [tab, setTab] = useState<SettingsTab>(() => TABS.find((t) => t.key === schedaIniziale)?.key ?? "azienda");
+  const [salvate, setSalvate] = useState(initialSettings);
+  const [bozza, setBozza] = useState<Bozza | null>(() => (initialSettings ? inBozza(initialSettings) : null));
+  const [catalogo, setCatalogo] = useState(initialCatalogo);
+  // Un oggetto nuovo a ogni avviso: due uguali di fila fanno ripartire il
+  // tempo invece di sparire con quello del primo.
+  const [toast, setToast] = useState<{ testo: string } | null>(null);
+  const tabRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
 
-  function showToast(message: string) {
-    setToast(message);
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2400);
+  const riferimento = salvate ? inBozza(salvate) : null;
+  const modificato = (c: Campo) => Boolean(bozza && riferimento && bozza[c] !== riferimento[c]);
+  const schedeModificate = SCHEDA_DEI_CAMPI.filter((s) => s.campi.some(modificato)).map((s) => s.scheda);
+  useModificheNonSalvate(schedeModificate.length > 0);
+
+  const [backupInRitardo, setBackupInRitardo] = useState(
+    () => initialBackupStatus !== null && inRitardo(initialBackupStatus.primario.ultimo)
+  );
+
+  const showToast = useCallback((testo: string) => setToast({ testo }), []);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  // Su telefono la barra scorre: la scheda attiva deve restare visibile
+  // anche quando la si raggiunge da un link o con la tastiera.
+  useEffect(() => {
+    tabRefs.current[tab]?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [tab]);
+
+  // La scheda aperta sta nell'indirizzo: ricaricando si resta dov'si era, e
+  // da altre pagine si può puntare dritto a quella giusta.
+  function apri(key: SettingsTab) {
+    setTab(key);
+    window.history.replaceState(null, "", `?scheda=${key}`);
   }
 
-  async function handleLogoChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploading(true);
-    setError(null);
-    try {
-      const form = new FormData();
-      form.append("file", file);
-      const res = await fetch("/api/upload-logo", { method: "POST", body: form });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Caricamento del logo non riuscito");
-      setSettings((s) => ({ ...s, logoUrl: body.url }));
-    } catch (err) {
-      setError(networkErrorMessage(err));
-    } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-    }
-  }
-
-  // Stesso endpoint del logo: /api/upload-logo si limita a trasformare
-  // un'immagine in data URI, non è specifico del logo.
-  async function handleFirmaChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingFirma(true);
-    setError(null);
-    try {
-      const form = new FormData();
-      form.append("file", file);
-      const res = await fetch("/api/upload-logo", { method: "POST", body: form });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Caricamento della firma non riuscito");
-      setSettings((s) => ({ ...s, firmaDirezioneUrl: body.url }));
-    } catch (err) {
-      setError(networkErrorMessage(err));
-    } finally {
-      setUploadingFirma(false);
-      if (firmaInputRef.current) firmaInputRef.current.value = "";
-    }
-  }
-
-  async function handleSubmit(e: React.FormEvent) {
+  function onTabKeyDown(e: React.KeyboardEvent, i: number) {
+    const passo = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    const prossima =
+      e.key === "Home" ? 0 : e.key === "End" ? TABS.length - 1 : passo ? (i + passo + TABS.length) % TABS.length : null;
+    if (prossima === null) return;
     e.preventDefault();
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/impostazioni", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(settings),
-      });
-      const body = await readJson(res);
-      if (!res.ok) throw new Error(body.error || "Salvataggio non riuscito");
-      showToast("Impostazioni salvate");
-    } catch (err) {
-      setError(networkErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+    apri(TABS[prossima].key);
+    tabRefs.current[TABS[prossima].key]?.focus();
   }
+
+  const scrivi = (campo: Campo, valore: string) => setBozza((b) => (b ? { ...b, [campo]: valore } : b));
+
+  /** Salva solo i campi del riquadro: quelli degli altri, modificati e non
+   * ancora salvati, restano in sospeso nella pagina. */
+  async function salva(campi: Campo[]) {
+    if (!bozza) return;
+    const dati: Record<string, string | number> = {};
+    for (const c of campi) {
+      if ((PUNTI as Campo[]).includes(c)) {
+        const n = parseNumero(bozza[c]);
+        if (n == null || n < 0) {
+          throw new Error(`${NOMI_NUMERI[c as CampoNumero]}: scrivi un numero, zero o più (es. 1,5).`);
+        }
+        dati[c] = n;
+      } else {
+        dati[c] = bozza[c];
+      }
+    }
+    const res = await fetch("/api/impostazioni", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(dati),
+    });
+    const body = await readJson(res);
+    if (!res.ok) throw new Error(body.error || "Salvataggio non riuscito");
+    const nuove = body.settings as CompanySettings;
+    setSalvate(nuove);
+    const pulita = inBozza(nuove);
+    setBozza((b) => {
+      const next = { ...(b ?? pulita) };
+      for (const c of campi) next[c] = pulita[c];
+      return next;
+    });
+    showToast("Impostazioni salvate");
+  }
+
+  function annulla(campi: Campo[]) {
+    if (!riferimento) return;
+    setBozza((b) => {
+      const next = { ...(b ?? riferimento) };
+      for (const c of campi) next[c] = riferimento[c];
+      return next;
+    });
+  }
+
+  const comuni = (campi: Campo[]) => ({
+    modificato: campi.some(modificato),
+    onSalva: () => salva(campi),
+    onAnnulla: () => annulla(campi),
+  });
+
+  const pannello = (key: SettingsTab) => ({
+    role: "tabpanel",
+    id: `imp-pannello-${key}`,
+    "aria-labelledby": `imp-scheda-${key}`,
+    hidden: tab !== key,
+  });
 
   return (
-    <div className="wrap">
-      <header className="page-header with-action">
-        <div>
-          <h1>Impostazioni</h1>
-          <p className="sub">Dati aziendali, categorie ausili, tariffe e utenti autorizzati.</p>
-        </div>
-        <LogoutButton className="btn" />
+    <div className="wrap wide imp">
+      <header className="page-header">
+        <h1>Impostazioni</h1>
+        <p className="sub">Dati del negozio, listino, accessi e copie di sicurezza.</p>
       </header>
 
-      <div className="tabs">
-        {TABS.map((t) => (
+      <div className="tabs imp-tabs" role="tablist" aria-label="Sezioni delle impostazioni">
+        {TABS.map((t, i) => (
           <button
             key={t.key}
+            ref={(el) => {
+              tabRefs.current[t.key] = el;
+            }}
+            id={`imp-scheda-${t.key}`}
             className={`tab ${tab === t.key ? "active" : ""}`}
             type="button"
-            onClick={() => setTab(t.key)}
+            role="tab"
+            aria-selected={tab === t.key}
+            aria-controls={`imp-pannello-${t.key}`}
+            tabIndex={tab === t.key ? 0 : -1}
+            onClick={() => apri(t.key)}
+            onKeyDown={(e) => onTabKeyDown(e, i)}
           >
             {t.label}
+            {schedeModificate.includes(t.key) ? (
+              <span className="imp-punto" role="img" aria-label="modifiche non salvate" />
+            ) : t.key === "backup" && backupInRitardo ? (
+              <span className="imp-punto" role="img" aria-label="da controllare" />
+            ) : null}
           </button>
         ))}
       </div>
 
-      {error ? <div className="banner error">{error}</div> : null}
+      {/* I pannelli restano tutti montati (nascosti, non smontati): cambiare
+          scheda a metà di un modulo non deve cancellare quello che si stava
+          scrivendo. */}
+      <div {...pannello("azienda")}>
+        {bozza && salvate ? (
+          <>
+            <Riquadro
+              titolo="Dati aziendali"
+              descrizione="Compaiono nell'intestazione di tutti i documenti stampati."
+              {...comuni(DATI)}
+            >
+              <div className="field">
+                <label htmlFor="imp-ragione">Ragione sociale</label>
+                <input
+                  id="imp-ragione"
+                  value={bozza.ragioneSociale}
+                  onChange={(e) => scrivi("ragioneSociale", e.target.value)}
+                  maxLength={150}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="imp-indirizzo">Indirizzo sede</label>
+                <input
+                  id="imp-indirizzo"
+                  value={bozza.indirizzo}
+                  onChange={(e) => scrivi("indirizzo", e.target.value)}
+                  maxLength={200}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="field-row">
+                <div className="field">
+                  <label htmlFor="imp-piva">Partita IVA</label>
+                  <input
+                    id="imp-piva"
+                    value={bozza.partitaIva}
+                    onChange={(e) => scrivi("partitaIva", e.target.value)}
+                    maxLength={30}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    aria-describedby="imp-piva-avviso"
+                  />
+                  <p id="imp-piva-avviso" className="imp-avviso-campo" aria-live="polite">
+                    {partitaIvaDubbia(bozza.partitaIva)
+                      ? "Controlla il numero: una partita IVA italiana ha 11 cifre e questa non torna."
+                      : ""}
+                  </p>
+                </div>
+                <div className="field">
+                  <label htmlFor="imp-telefono">Telefono</label>
+                  <input
+                    id="imp-telefono"
+                    type="tel"
+                    value={bozza.telefono}
+                    onChange={(e) => scrivi("telefono", e.target.value)}
+                    maxLength={60}
+                    autoComplete="off"
+                  />
+                </div>
+              </div>
+            </Riquadro>
 
-      {/* I tre pannelli restano tutti montati (nascosti con CSS, non
-          smontati): CategoriesManager e UsersManager gestiscono la propria
-          lista internamente, e smontarli ad ogni cambio tab la faceva
-          ripartire dai dati iniziali della pagina, perdendo aggiunte o
-          rimozioni fatte poco prima. */}
-      <div style={{ display: tab === "azienda" ? "block" : "none" }}>
-        <form className="panel" onSubmit={handleSubmit}>
-          <h2>Dati aziendali</h2>
-          <p className="hint" style={{ marginBottom: 14 }}>
-            Questi dati compaiono nell&apos;intestazione dei documenti di noleggio generati in PDF.
-          </p>
-          <div className="field">
-            <label>Ragione sociale</label>
-            <input
-              value={settings.ragioneSociale}
-              onChange={(e) => setSettings({ ...settings, ragioneSociale: e.target.value })}
-            />
-          </div>
-          <div className="field">
-            <label>Indirizzo sede</label>
-            <input
-              value={settings.indirizzo}
-              onChange={(e) => setSettings({ ...settings, indirizzo: e.target.value })}
-            />
-          </div>
-          <div className="field-row">
-            <div className="field">
-              <label>Partita IVA</label>
-              <input
-                value={settings.partitaIva}
-                onChange={(e) => setSettings({ ...settings, partitaIva: e.target.value })}
-              />
-            </div>
-            <div className="field">
-              <label>Telefono</label>
-              <input
-                value={settings.telefono}
-                onChange={(e) => setSettings({ ...settings, telefono: e.target.value })}
-              />
-            </div>
-          </div>
+            <section className="panel">
+              <h2>Firma sui documenti</h2>
+              <p className="hint imp-intro">Si salva appena scelta: da quel momento compare sulle nuove stampe.</p>
+              <div className="imp-immagini">
+                <ImmagineAziendale
+                  campo="firmaDirezioneUrl"
+                  titolo="Firma della direzione"
+                  descrizione="Sulla dichiarazione di conformità delle fascicolazioni plantari. Va bene anche la foto di una firma su foglio bianco."
+                  vuoto="Nessuna firma: sulla stampa resta la riga vuota da firmare a mano."
+                  valore={salvate.firmaDirezioneUrl}
+                  onSalvate={setSalvate}
+                  onToast={showToast}
+                />
+              </div>
+            </section>
 
-          <div className="field">
-            <label>Logo aziendale</label>
-            <div className="logo-row">
-              {settings.logoUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={settings.logoUrl} alt="Logo aziendale" className="logo-preview" />
+            <Riquadro
+              titolo="Testi legali sui documenti"
+              descrizione="Stampati in piccolo sui contratti di noleggio e, per la privacy, sulle commesse. Falli rivedere da un legale o consulente: in particolare i tempi di conservazione dei dati e le informazioni sulla salute che un ausilio può far emergere."
+              {...comuni(TESTI)}
+            >
+              <TestoLegale
+                id="imp-condizioni"
+                etichetta="Clausole del contratto di noleggio"
+                aiuto="Una clausola per riga, con il suo numero davanti (es. “1. …”). Sul contratto compaiono sotto i dati e sopra le firme."
+                valore={bozza.condizioniGenerali}
+                onChange={(v) => scrivi("condizioniGenerali", v)}
+              />
+              <TestoLegale
+                id="imp-privacy"
+                etichetta="Informativa privacy"
+                valore={bozza.informativaPrivacy}
+                onChange={(v) => scrivi("informativaPrivacy", v)}
+              />
+            </Riquadro>
+            <NumerazioneContratti onToast={showToast} />
+          </>
+        ) : (
+          <NonLetto cosa="i dati aziendali" />
+        )}
+      </div>
+
+      <div {...pannello("categorie")}>
+        {catalogo ? (
+          <CategoriesManager catalogo={catalogo} onCatalogo={setCatalogo} onToast={showToast} />
+        ) : (
+          <NonLetto cosa="le categorie" />
+        )}
+      </div>
+
+      <div {...pannello("tariffe")}>
+        {catalogo ? (
+          <TariffeManager catalogo={catalogo} onCatalogo={setCatalogo} onToast={showToast} />
+        ) : (
+          <NonLetto cosa="le tariffe" />
+        )}
+      </div>
+
+      <div {...pannello("fidelity")}>
+        {bozza && salvate ? (
+          <>
+            <Riquadro
+              titolo="Punti e premio"
+              descrizione="I punti si accreditano da soli quando una commessa passa a “Ritirata”."
+              {...comuni(PUNTI)}
+            >
+              <div className="imp-tre-campi">
+                {PUNTI.map((c) => (
+                  <div className="field" key={c}>
+                    <label htmlFor={`imp-${c}`}>
+                      {NOMI_NUMERI[c]}
+                      {c === "sogliaPremioEuro" ? " (€)" : ""}
+                    </label>
+                    <input
+                      id={`imp-${c}`}
+                      inputMode="decimal"
+                      value={bozza[c]}
+                      onChange={(e) => scrivi(c, e.target.value)}
+                      autoComplete="off"
+                      required
+                    />
+                  </div>
+                ))}
+              </div>
+              <EsempioFidelity bozza={bozza} />
+            </Riquadro>
+
+            <Riquadro
+              titolo="Testi del modulo di adesione"
+              descrizione="Stampati sul modulo che firma chi si iscrive. Falli rivedere da un legale o consulente. L'informativa è diversa da quella del noleggio (scheda Azienda) perché riguarda i dati della carta fedeltà."
+              azione={
+                <a className="btn" href="/api/documento-fidelity" target="_blank" rel="noreferrer">
+                  Vedi il modulo (PDF)
+                </a>
+              }
+              {...comuni(TESTI_FIDELITY)}
+            >
+              <TestoLegale
+                id="imp-regolamento"
+                etichetta="Regolamento fedeltà"
+                valore={bozza.regolamentoFedelta}
+                onChange={(v) => scrivi("regolamentoFedelta", v)}
+              />
+              <TestoLegale
+                id="imp-privacy-fidelity"
+                etichetta="Informativa privacy fedeltà"
+                valore={bozza.informativaPrivacyFedelta}
+                onChange={(v) => scrivi("informativaPrivacyFedelta", v)}
+              />
+            </Riquadro>
+          </>
+        ) : (
+          <NonLetto cosa="le regole fedeltà" />
+        )}
+      </div>
+
+      <div {...pannello("utenti")}>
+        {initialUsers ? (
+          <UsersManager
+            initialUsers={initialUsers}
+            currentUsername={currentUsername}
+            mainUsername={mainUsername}
+            initialTwoFactorUsernames={twoFactorUsernames}
+            onToast={showToast}
+          />
+        ) : (
+          <NonLetto cosa="gli utenti" />
+        )}
+        {initialOperatori ? (
+          <OperatoriManager initialOperatori={initialOperatori} onToast={showToast} />
+        ) : (
+          <NonLetto cosa="gli operatori" />
+        )}
+      </div>
+
+      <div {...pannello("sicurezza")}>
+        <section className="panel imp-sessione">
+          <div>
+            <h2>La tua sessione</h2>
+            <p className="hint">
+              {currentUsername ? (
+                <>
+                  Sei dentro come <b>{currentUsername}</b>.{" "}
+                </>
               ) : null}
-              {/* Il selettore file vero resta nascosto: il pulsante lo apre.
-                  Così il comando ha lo stesso aspetto di tutti gli altri
-                  invece del controllo grezzo del browser. */}
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleLogoChange}
-                disabled={uploading}
-                style={{ display: "none" }}
-              />
-              <button
-                className="btn"
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploading}
-              >
-                {uploading ? "Caricamento…" : settings.logoUrl ? "Cambia logo" : "Carica logo"}
-              </button>
-            </div>
-            {!settings.logoUrl ? (
-              <p className="hint">
-                Nessun logo caricato: sui documenti verrà mostrata solo la ragione sociale in testo.
-              </p>
-            ) : null}
-          </div>
-
-          <div className="field">
-            <label>Firma per le fascicolazioni plantari</label>
-            <p className="hint" style={{ marginTop: -4, marginBottom: 8 }}>
-              Sostituisce la riga vuota &quot;Firma della direzione&quot; nella stampa di consegna dei plantari:
-              caricala una volta sola, da quel momento compare automaticamente su ogni stampa.
+              Su un computer condiviso esci quando hai finito.
             </p>
-            <div className="logo-row">
-              {settings.firmaDirezioneUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={settings.firmaDirezioneUrl} alt="Firma della direzione" className="logo-preview" />
-              ) : null}
-              <input
-                ref={firmaInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleFirmaChange}
-                disabled={uploadingFirma}
-                style={{ display: "none" }}
-              />
-              <button
-                className="btn"
-                type="button"
-                onClick={() => firmaInputRef.current?.click()}
-                disabled={uploadingFirma}
-              >
-                {uploadingFirma ? "Caricamento…" : settings.firmaDirezioneUrl ? "Cambia firma" : "Carica firma"}
-              </button>
-            </div>
           </div>
-
-          <div className="card-actions">
-            <button className="btn primary" type="submit" disabled={saving}>
-              {saving ? "Salvataggio…" : "Salva impostazioni"}
-            </button>
-          </div>
-        </form>
-
-        {/* Separato dai dati operativi sopra: prima erano un unico form
-            lunghissimo, con due blocchi di testo legale in mezzo ai campi
-            che si compilano più spesso (ragione sociale, telefono...). */}
-        <form className="panel" onSubmit={handleSubmit}>
-          <h2>Testi legali sui documenti</h2>
-          <p className="hint" style={{ marginBottom: 14 }}>
-            Testo in corpo piccolo stampato sui documenti di noleggio. Fai rivedere entrambi da un
-            legale o consulente prima di usarli con i clienti — in particolare i tempi di
-            conservazione dei dati e l&apos;eventuale trattamento di categorie particolari di dati
-            (es. informazioni sanitarie che l&apos;ausilio noleggiato può far emergere
-            indirettamente): non sono ancora clausole verificate.
-          </p>
-          <div className="field">
-            <label>Condizioni generali</label>
-            <textarea
-              rows={4}
-              value={settings.condizioniGenerali}
-              onChange={(e) => setSettings({ ...settings, condizioniGenerali: e.target.value })}
-            />
-          </div>
-
-          <div className="field">
-            <label>Informativa privacy</label>
-            <textarea
-              rows={6}
-              value={settings.informativaPrivacy}
-              onChange={(e) => setSettings({ ...settings, informativaPrivacy: e.target.value })}
-            />
-          </div>
-
-          <div className="card-actions">
-            <button className="btn primary" type="submit" disabled={saving}>
-              {saving ? "Salvataggio…" : "Salva impostazioni"}
-            </button>
-          </div>
-        </form>
+          <LogoutButton className="btn" />
+        </section>
+        {twoFactorUsernames ? (
+          <TwoFactorSettings
+            initialEnabled={twoFactorUsernames.some((u) => u.toLowerCase() === currentUsername.toLowerCase())}
+          />
+        ) : (
+          <NonLetto cosa="lo stato del 2FA" />
+        )}
       </div>
 
-      <div style={{ display: tab === "categorie" ? "block" : "none" }}>
-        <CategoriesManager initialCategories={initialCategories} />
+      <div {...pannello("backup")}>
+        {initialBackupStatus ? (
+          <BackupManager
+            initialStatus={initialBackupStatus}
+            automaticoAttivo={backupAutomaticoAttivo}
+            onEseguito={() => setBackupInRitardo(false)}
+            onToast={showToast}
+          />
+        ) : (
+          <NonLetto cosa="lo stato dei backup" />
+        )}
       </div>
 
-      <div style={{ display: tab === "tariffe" ? "block" : "none" }}>
-        <TariffeManager initialTariffe={initialTariffe} categories={initialCategories} />
-      </div>
+      <Toast message={toast?.testo ?? null} />
+    </div>
+  );
+}
 
-      <div style={{ display: tab === "fidelity" ? "block" : "none" }}>
-        <form className="panel" onSubmit={handleSubmit}>
-          <h2>Programma fedeltà</h2>
-          <p className="hint" style={{ marginBottom: 14 }}>
-            Regole di accredito punti (usate quando una scheda commessa passa a &quot;ritirata&quot;,
-            vedi Commesse) e testo del modulo di adesione da far firmare ai nuovi iscritti.
-          </p>
-          <div className="field-row">
-            <div className="field">
-              <label>Punti per ogni euro speso</label>
-              <input
-                type="number"
-                min={0}
-                step="0.1"
-                value={settings.puntiPerEuro}
-                onChange={(e) => setSettings({ ...settings, puntiPerEuro: Number(e.target.value) })}
-              />
-            </div>
-          </div>
-          <div className="field-row">
-            <div className="field">
-              <label>Soglia punti premio</label>
-              <input
-                type="number"
-                min={0}
-                value={settings.sogliaPremioPunti}
-                onChange={(e) => setSettings({ ...settings, sogliaPremioPunti: Number(e.target.value) })}
-              />
-            </div>
-            <div className="field">
-              <label>Valore premio (€)</label>
-              <input
-                type="number"
-                min={0}
-                step="0.01"
-                value={settings.sogliaPremioEuro}
-                onChange={(e) => setSettings({ ...settings, sogliaPremioEuro: Number(e.target.value) })}
-              />
-            </div>
-          </div>
-          <p className="hint" style={{ marginTop: -8 }}>
-            Es. 500 punti → 25 €: solo un promemoria per l&apos;operatore, lo sconto va applicato a
-            mano — non è (ancora) automatico sul documento.
-          </p>
+function NonLetto({ cosa }: { cosa: string }) {
+  return (
+    <div className="banner error imp-non-letto" role="alert">
+      <span>
+        Non è stato possibile leggere {cosa} da Google Sheets. I dati non sono persi: riprova fra qualche secondo.
+      </span>
+      <button className="btn" type="button" onClick={() => window.location.reload()}>
+        Ricarica
+      </button>
+    </div>
+  );
+}
 
-          <div className="card-actions">
-            <button className="btn primary" type="submit" disabled={saving}>
-              {saving ? "Salvataggio…" : "Salva impostazioni"}
-            </button>
-          </div>
-        </form>
+interface RiquadroProps {
+  titolo: string;
+  descrizione: string;
+  modificato: boolean;
+  onSalva: () => Promise<void>;
+  onAnnulla: () => void;
+  azione?: React.ReactNode;
+  children: React.ReactNode;
+}
 
-        {/* Separato dalle regole di accredito punti sopra: i due testi qui
-            sono lunghi e vanno fatti rivedere da un legale, il resto sopra
-            sono due numeri che si aggiustano al volo. */}
-        <form className="panel" onSubmit={handleSubmit}>
-          <h2>Testi del modulo di adesione</h2>
-          <p className="hint" style={{ marginBottom: 14 }}>
-            Ispirati al modulo di adesione già in uso: fai rivedere entrambi da un legale o
-            consulente prima di usarli con i clienti. L&apos;informativa privacy qui è diversa da
-            quella del noleggio (tab Azienda) perché parla di dati e finalità della carta
-            fedeltà, non dell&apos;ausilio noleggiato.
-          </p>
-          <div className="field">
-            <label>Regolamento fedeltà</label>
-            <textarea
-              rows={6}
-              value={settings.regolamentoFedelta}
-              onChange={(e) => setSettings({ ...settings, regolamentoFedelta: e.target.value })}
-            />
-          </div>
+/** Un gruppo di campi con il suo salvataggio: esito ed errori compaiono
+ * accanto al pulsante premuto, non in cima a una pagina lunga. */
+function Riquadro({ titolo, descrizione, modificato, onSalva, onAnnulla, azione, children }: RiquadroProps) {
+  const [salvando, setSalvando] = useState(false);
+  const [errore, setErrore] = useState<string | null>(null);
 
-          <div className="field">
-            <label>Informativa privacy fedeltà</label>
-            <textarea
-              rows={6}
-              value={settings.informativaPrivacyFedelta}
-              onChange={(e) => setSettings({ ...settings, informativaPrivacyFedelta: e.target.value })}
-            />
-          </div>
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (salvando || !modificato) return;
+    setSalvando(true);
+    setErrore(null);
+    try {
+      await onSalva();
+    } catch (err) {
+      setErrore(networkErrorMessage(err));
+    } finally {
+      setSalvando(false);
+    }
+  }
 
-          <div className="card-actions">
-            <button className="btn primary" type="submit" disabled={saving}>
-              {saving ? "Salvataggio…" : "Salva impostazioni"}
-            </button>
-            <a className="btn" href="/api/documento-fidelity" target="_blank" rel="noreferrer">
-              Scarica modulo di adesione (PDF)
-            </a>
-          </div>
-        </form>
-      </div>
-
-      <div style={{ display: tab === "backup" ? "block" : "none" }}>
-        <BackupManager initialStatus={initialBackupStatus} />
-      </div>
-
-      <div style={{ display: tab === "utenti" ? "block" : "none" }}>
-        <UsersManager
-          initialUsers={initialUsers}
-          currentUsername={currentUsername}
-          initialTwoFactorUsernames={twoFactorUsernames}
-        />
-        <div style={{ marginTop: 20 }}>
-          <OperatoriManager initialOperatori={initialOperatori} />
+  return (
+    <form className="panel" onSubmit={submit}>
+      <h2>{titolo}</h2>
+      <p className="hint imp-intro">{descrizione}</p>
+      {/* disabled: ciò che si scrivesse durante il salvataggio verrebbe
+          sostituito dalla risposta del server. */}
+      <fieldset className="imp-campi" disabled={salvando}>
+        {children}
+      </fieldset>
+      {errore ? (
+        <div className="banner error" role="alert">
+          {errore}
         </div>
+      ) : null}
+      <div className="card-actions imp-azioni">
+        <button className="btn primary" type="submit" disabled={salvando || !modificato}>
+          {salvando ? "Salvataggio…" : "Salva"}
+        </button>
+        {modificato && !salvando ? (
+          <button
+            className="btn ghost"
+            type="button"
+            onClick={() => {
+              setErrore(null);
+              onAnnulla();
+            }}
+          >
+            Annulla modifiche
+          </button>
+        ) : null}
+        <span className={`imp-stato ${modificato ? "da-salvare" : ""}`} aria-live="polite">
+          {modificato && !salvando ? "Modifiche non salvate" : ""}
+        </span>
+        {azione ? <span className="imp-azione-destra">{azione}</span> : null}
       </div>
+    </form>
+  );
+}
 
-      <div style={{ display: tab === "sicurezza" ? "block" : "none" }}>
-        <TwoFactorSettings initialEnabled={currentUserTwoFactorEnabled} />
+function TestoLegale({
+  id,
+  etichetta,
+  aiuto,
+  valore,
+  onChange,
+}: {
+  id: string;
+  etichetta: string;
+  aiuto?: string;
+  valore: string;
+  onChange: (v: string) => void;
+}) {
+  const segnaposto = /\[Testo segnaposto/i.test(valore);
+  return (
+    <div className="field">
+      <label htmlFor={id}>{etichetta}</label>
+      <textarea
+        id={id}
+        className="imp-testo-legale"
+        rows={7}
+        value={valore}
+        onChange={(e) => onChange(e.target.value)}
+        aria-describedby={`${id}-nota`}
+      />
+      <p id={`${id}-nota`} className={segnaposto ? "imp-avviso-campo" : "hint"}>
+        {segnaposto
+          ? "Contiene ancora la nota tra parentesi quadre “[Testo segnaposto…]”, che viene stampata anche sui documenti dei clienti: toglila quando il testo è stato verificato."
+          : `${aiuto ? `${aiuto} ` : ""}Se lo svuoti e salvi, torna il testo predefinito.`}
+      </p>
+    </div>
+  );
+}
+
+function EsempioFidelity({ bozza }: { bozza: Bozza }) {
+  const perEuro = parseNumero(bozza.puntiPerEuro);
+  const soglia = parseNumero(bozza.sogliaPremioPunti);
+  const premio = parseNumero(bozza.sogliaPremioEuro);
+  if (perEuro == null || soglia == null || premio == null || perEuro < 0 || soglia < 0 || premio < 0) return null;
+  const fmt = (n: number) => n.toLocaleString("it-IT", { maximumFractionDigits: 2 });
+  return (
+    <p className="imp-esempio">
+      {perEuro === 0 ? (
+        "Con zero punti per euro il programma è in pausa: le commesse ritirate non accreditano nulla."
+      ) : (
+        <>
+          Una commessa da 120 € dà <b>{fmt(Math.floor(120 * perEuro))} punti</b>.
+          {soglia > 0 ? (
+            <>
+              {" "}
+              Il premio da <b>{fmt(premio)} €</b> arriva a {fmt(soglia)} punti, cioè dopo circa {fmt(soglia / perEuro)}{" "}
+              € di spesa.
+            </>
+          ) : null}{" "}
+          Lo sconto non è automatico: lo applica l&apos;operatore.
+        </>
+      )}
+    </p>
+  );
+}
+
+function ImmagineAziendale({
+  campo,
+  titolo,
+  descrizione,
+  vuoto,
+  valore,
+  onSalvate,
+  onToast,
+}: {
+  campo: "firmaDirezioneUrl";
+  titolo: string;
+  descrizione: string;
+  vuoto: string;
+  valore: string;
+  onSalvate: (s: CompanySettings) => void;
+  onToast: (m: string) => void;
+}) {
+  const conferma = useConfirm();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [occupato, setOccupato] = useState(false);
+  const [errore, setErrore] = useState<string | null>(null);
+  // Il salvataggio è immediato: chi sceglie il file sbagliato deve poter
+  // tornare indietro senza dover ritrovare l'immagine di prima.
+  const [precedente, setPrecedente] = useState<string | null>(null);
+
+  async function esegui(richiesta: () => Promise<Response>, messaggio: string, daRicordare: string | null) {
+    setOccupato(true);
+    setErrore(null);
+    try {
+      const res = await richiesta();
+      const body = await readJson(res);
+      if (!res.ok) throw new Error(body.error || "Salvataggio non riuscito");
+      onSalvate(body.settings);
+      setPrecedente(daRicordare);
+      onToast(messaggio);
+    } catch (err) {
+      setErrore(networkErrorMessage(err));
+    } finally {
+      setOccupato(false);
+    }
+  }
+
+  const imposta = (nuovo: string, messaggio: string, daRicordare: string | null) =>
+    esegui(
+      () =>
+        fetch("/api/impostazioni", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ [campo]: nuovo }),
+        }),
+      messaggio,
+      daRicordare
+    );
+
+  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    // Azzerato subito: riscegliere lo stesso file dopo un errore deve
+    // comunque far ripartire il caricamento.
+    e.target.value = "";
+    if (!file) return;
+    await esegui(
+      async () => {
+        const form = new FormData();
+        form.append("file", await preparaImmagine(file));
+        form.append("campo", campo);
+        return fetch("/api/upload-logo", { method: "POST", body: form });
+      },
+      `${titolo}: immagine salvata`,
+      valore || null
+    );
+  }
+
+  async function togli() {
+    const ok = await conferma({
+      title: "Togliere la firma dai documenti?",
+      description: vuoto,
+      confirmLabel: "Togli",
+      tone: "danger",
+    });
+    if (ok) await imposta("", `${titolo}: immagine tolta`, valore);
+  }
+
+  return (
+    <div className="imp-immagine">
+      <h3>{titolo}</h3>
+      <p className="hint">{descrizione}</p>
+      <div className="imp-immagine-anteprima" aria-busy={occupato}>
+        {valore ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={valore} alt={`${titolo} attuale`} />
+        ) : (
+          <span>{vuoto}</span>
+        )}
       </div>
-
-      <Toast message={toast} />
+      {errore ? (
+        <div className="banner error" role="alert">
+          {errore}
+        </div>
+      ) : null}
+      {/* Il selettore file vero resta nascosto: il pulsante lo apre. Così il
+          comando ha lo stesso aspetto di tutti gli altri. */}
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={onFile}
+        disabled={occupato}
+        hidden
+      />
+      <div className="card-actions">
+        <button className="btn" type="button" onClick={() => inputRef.current?.click()} disabled={occupato}>
+          {occupato ? "Salvataggio…" : valore ? "Cambia" : "Scegli immagine"}
+        </button>
+        {valore ? (
+          <button className="btn ghost imp-elimina" type="button" onClick={togli} disabled={occupato}>
+            Togli
+          </button>
+        ) : null}
+        {precedente !== null && precedente !== valore ? (
+          <button
+            className="btn ghost"
+            type="button"
+            onClick={() => imposta(precedente, `${titolo}: ripristinata l'immagine di prima`, valore || null)}
+            disabled={occupato}
+          >
+            Rimetti quella di prima
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

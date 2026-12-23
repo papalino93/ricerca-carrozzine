@@ -1,9 +1,9 @@
-import { Document, Image, Page, Text, View } from "@react-pdf/renderer";
+import { Document, Page, Text, View } from "@react-pdf/renderer";
 import type { CompanySettings } from "@/lib/settings";
 import type { ClientRecord } from "@/lib/clients";
 import type { FascicoloRecord } from "@/lib/fascicoli-types";
 import { ATTESTAZIONE_FABBRICANTE, DICHIARAZIONE_CONFORMITA_TESTO, NOTE_INFORMATIVE_USO } from "@/lib/fascicoli-testi";
-import { DocFooter, DocHeader, DocTitleBlock, Field, FieldLast, fmtDate, sharedStyles } from "./shared";
+import { DocFooter, DocHeader, DocTitleBlock, Field, FieldLast, fmtDate, Paragrafo, RigaFirma, sharedStyles } from "./shared";
 
 export interface DichiarazioneConformitaDocumentProps {
   settings: CompanySettings;
@@ -35,9 +35,25 @@ export function DichiarazioneConformitaDocument({ settings, cliente, fascicolo }
 
         <Text style={sharedStyles.sectionLabel}>Dati cliente</Text>
         <View style={sharedStyles.table}>
-          <Field label="Cognome" value={cognome} />
-          <Field label="Nome" value={nomeProprio || "—"} />
+          {/* Molti clienti sono registrati con nome e cognome in un campo
+              solo: lì una riga "Nome —" sembrerebbe un dato dimenticato. */}
+          {nomeProprio ? (
+            <>
+              <Field label="Cognome" value={cognome} />
+              <Field label="Nome" value={nomeProprio} />
+            </>
+          ) : (
+            <Field label="Nome e cognome" value={cliente.nome} />
+          )}
           <FieldLast label="Codice fiscale" value={cliente.codiceFiscale || "—"} />
+        </View>
+
+        {/* La dichiarazione qui sotto parla del "prodotto sopra indicato": senza
+            questa tabella non era indicato da nessuna parte. */}
+        <Text style={sharedStyles.sectionLabel}>Dispositivo</Text>
+        <View style={sharedStyles.table}>
+          <Field label="Dispositivo" value={`${fascicolo.tipoDispositivo} (${c.prescrizione.quantita})`} />
+          <FieldLast label="Matricola" value={c.produzione.matricola || "—"} />
         </View>
 
         <Text style={sharedStyles.sectionLabel}>Dichiarazione di conformità — Regolamento (UE) 2017/745</Text>
@@ -47,22 +63,11 @@ export function DichiarazioneConformitaDocument({ settings, cliente, fascicolo }
           {"\n"}
           {ATTESTAZIONE_FABBRICANTE.fabbricante}
         </Text>
-        <View style={sharedStyles.signatureRow}>
-          <View style={sharedStyles.signatureBlock}>
-            {settings.firmaDirezioneUrl ? (
-              // eslint-disable-next-line jsx-a11y/alt-text
-              <Image style={sharedStyles.signatureImage} src={settings.firmaDirezioneUrl} />
-            ) : (
-              <View style={sharedStyles.signatureLine} />
-            )}
-            <Text style={sharedStyles.signatureLabel}>Firma della direzione</Text>
-          </View>
-          <View style={sharedStyles.signatureBlock}>
-            <Text style={[sharedStyles.metaValue, { textAlign: "center" }]}>
-              Scandicci, {fmtDate(c.consegna.dataConsegnaPrevista || c.prescrizione.dataOrdine)}
-            </Text>
-          </View>
-        </View>
+        <RigaFirma
+          dicitura="Firma della direzione"
+          data={`Scandicci, ${fmtDate(c.consegna.dataConsegnaPrevista || c.prescrizione.dataOrdine)}`}
+          firma={settings.firmaDirezioneUrl}
+        />
         {c.consegna.dataFollowUp ? (
           <Text style={[sharedStyles.para, { marginTop: 4 }]}>
             Prossimo controllo: {fmtDate(c.consegna.dataFollowUp)}
@@ -71,22 +76,16 @@ export function DichiarazioneConformitaDocument({ settings, cliente, fascicolo }
 
         <View>
           <Text style={sharedStyles.sectionLabel}>Note informative, istruzioni per l&apos;uso e garanzia</Text>
-          <Text style={sharedStyles.legalTitle}>1 — Descrizione</Text>
-          <Text style={sharedStyles.para}>{NOTE_INFORMATIVE_USO.descrizione}</Text>
-          <Text style={sharedStyles.legalTitle}>2 — Indicazioni d&apos;uso</Text>
-          <Text style={sharedStyles.para}>{NOTE_INFORMATIVE_USO.indicazioniUso}</Text>
-          <Text style={sharedStyles.legalTitle}>3 — Come si usano</Text>
-          <Text style={sharedStyles.para}>{NOTE_INFORMATIVE_USO.comeSiUsano}</Text>
-          <Text style={sharedStyles.legalTitle}>4 — Controindicazioni</Text>
-          <Text style={sharedStyles.para}>{NOTE_INFORMATIVE_USO.controindicazioni}</Text>
-          <Text style={sharedStyles.legalTitle}>5 — Manutenzione e conservazione</Text>
-          <Text style={sharedStyles.para}>{NOTE_INFORMATIVE_USO.manutenzione}</Text>
-          <Text style={sharedStyles.legalTitle}>6 — Garanzia</Text>
-          <Text style={sharedStyles.para}>{NOTE_INFORMATIVE_USO.garanzia}</Text>
+          <Paragrafo titolo="1 — Descrizione" testo={NOTE_INFORMATIVE_USO.descrizione} />
+          <Paragrafo titolo="2 — Indicazioni d'uso" testo={NOTE_INFORMATIVE_USO.indicazioniUso} />
+          <Paragrafo titolo="3 — Come si usano" testo={NOTE_INFORMATIVE_USO.comeSiUsano} />
+          <Paragrafo titolo="4 — Controindicazioni" testo={NOTE_INFORMATIVE_USO.controindicazioni} />
+          <Paragrafo titolo="5 — Manutenzione e conservazione" testo={NOTE_INFORMATIVE_USO.manutenzione} />
+          <Paragrafo titolo="6 — Garanzia" testo={NOTE_INFORMATIVE_USO.garanzia} />
         </View>
 
         {c.prescrizione.praticaAsl ? (
-          <View>
+          <View wrap={false}>
             <Text style={sharedStyles.sectionLabel}>Comunicazione di avvenuta consegna</Text>
             <Text style={sharedStyles.para}>
               Con la presente si comunica che in data odierna è stato consegnato alla/al Sig.ra/Sig.{" "}
@@ -95,15 +94,7 @@ export function DichiarazioneConformitaDocument({ settings, cliente, fascicolo }
               materiale autorizzato
               {c.prescrizione.autorizzazioneAslNumero ? ` con pratica n. ${c.prescrizione.autorizzazioneAslNumero}` : ""}.
             </Text>
-            <View style={sharedStyles.signatureRow}>
-              <View style={sharedStyles.signatureBlock}>
-                <View style={sharedStyles.signatureLine} />
-                <Text style={sharedStyles.signatureLabel}>Firma per ricevuta</Text>
-              </View>
-              <View style={sharedStyles.signatureBlock}>
-                <Text style={[sharedStyles.metaValue, { textAlign: "center" }]}>Data {fmtDate(c.consegna.dataConsegnaPrevista)}</Text>
-              </View>
-            </View>
+            <RigaFirma dicitura="Firma per ricevuta" data={`Data ${fmtDate(c.consegna.dataConsegnaPrevista)}`} />
           </View>
         ) : null}
       </Page>

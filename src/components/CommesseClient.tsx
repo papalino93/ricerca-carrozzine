@@ -1,748 +1,487 @@
 "use client";
 
-import { Fragment, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { COMMESSA_STATUS_LABEL, type CommessaRecord } from "@/lib/commesse-types";
-import { matchesQuery } from "@/lib/search-match";
 import { networkErrorMessage } from "@/lib/fetch-json";
-import { todayIso } from "@/lib/dates";
 import {
-  commessaSteps,
+  FERMA_GG,
+  cercaCommesse,
   createCommessaRequest,
   deleteCommessaRequest,
-  fmtDate,
   fmtEuro,
-  parseImporto,
+  giorniFerma,
+  isFerma,
   patchCommessaRequest,
+  tipoCommessa,
 } from "@/lib/commesse-form";
 import { Toast } from "./Toast";
 import { useConfirm } from "./ConfirmDialog";
-import { AutocompleteInput } from "./AutocompleteInput";
+import { CommessaForm, type ClienteSuggerito, type PassoCommessa } from "./CommessaForm";
+import {
+  AvvisoCreata,
+  LinkStampa,
+  StatoCommessa,
+  Telefono,
+  quandoCommessa,
+  type AppenaCreata,
+} from "./CommessePezzi";
+import { useCommesse } from "./useCommesse";
+import "@/app/styles/commesse.css";
 
 interface CommesseClientProps {
   initialCommesse: CommessaRecord[];
   puntiPerEuro: number;
-  /** Numero di scheda arrivato come parametro nell'indirizzo (es. da una
-   * riga di "Da tenere d'occhio" nella home): precompila la ricerca, così
-   * il clic porta davvero sulla scheda invece che su un elenco intero. */
+  /** Numero di scheda arrivato come parametro nell'indirizzo (es. dalla
+   * ricerca nella home): precompila la ricerca, così il clic porta davvero
+   * sulla scheda invece che su un elenco intero. */
   initialQuery?: string;
   /** Anagrafica clienti, solo nome e telefono: suggerisce i nomi già noti nel
    * campo Cliente e precompila il telefono se corrisponde esattamente. */
-  clienti: { nome: string; telefono: string | null }[];
+  clienti: ClienteSuggerito[];
   /** Elenco gestito da Impostazioni → Utenti: evita di scrivere a mano il
    * nome di chi ha preso l'ordine ogni volta. */
   operatori: string[];
 }
 
-const STATUS_PILL: Record<CommessaRecord["stato"], string> = {
-  in_lavorazione: "noleggiato",
-  pronta: "disponibile",
-  ritirata: "archiviato",
-};
+type Vista = "aperte" | "in_lavorazione" | "pronta" | "ferme" | "ritirata";
 
-// Data ordine e data ricezione coincidono nella maggior parte dei casi (un
-// prodotto venduto o ritirato lì per lì): precompilarle a oggi invece di
-// lasciarle vuote toglie due click nel caso comune, restando comunque
-// modificabili per gli ordini che arrivano in un secondo momento.
-function emptyForm() {
-  return {
-    cliente: "",
-    indirizzo: "",
-    telefono: "",
-    cellulare: "",
-    // Di default "Vendita": è il caso più frequente, un clic la cambia in
-    // "Riparazione" quando serve.
-    vendita: true,
-    riparazione: false,
-    operatore: "",
-    fornitore: "",
-    numeroOrdineCliente: "",
-    richiesteParticolari: "",
-    dataOrdine: todayIso(),
-    saldo: "",
-    richiestaMedica: false,
-    documentazione: false,
-    documentazioneDiagnostica: false,
-    altro: false,
-  };
+// Una scheda ritirata è chiusa: il cliente ha portato via la merce e non c'è
+// più niente da fare. Resta consultabile in archivio, ma sparisce
+// dall'elenco di lavoro, che altrimenti cresce all'infinito e nasconde le
+// schede ancora aperte fra decine di pratiche concluse.
+const VISTE: { key: Vista; label: string; nota: string; vuota: string }[] = [
+  { key: "aperte", label: "Aperte", nota: "tutte quelle in corso", vuota: "Nessuna commessa aperta: sono state tutte ritirate." },
+  { key: "in_lavorazione", label: "Da avvisare", nota: "ordinate, in attesa", vuota: "Nessun cliente da avvisare." },
+  { key: "pronta", label: "Da ritirare", nota: "cliente avvisato", vuota: "Nessuna commessa in attesa di ritiro." },
+  {
+    key: "ferme",
+    label: "Ferme da tempo",
+    nota: "da riprendere in mano",
+    vuota: `Nessuna commessa ferma: né ordinate da più di ${FERMA_GG.in_lavorazione} giorni, né avvisate da più di ${FERMA_GG.pronta}.`,
+  },
+  { key: "ritirata", label: "Archivio", nota: "ritirate", vuota: "Nessuna commessa ritirata: l'archivio è vuoto." },
+];
+
+function inVista(c: CommessaRecord, vista: Vista): boolean {
+  if (vista === "aperte") return c.stato !== "ritirata";
+  if (vista === "ferme") return isFerma(c);
+  return c.stato === vista;
 }
 
-type EditForm = {
-  controlloFinale: "" | "ok" | "problema";
-  noteChiusura: string;
-  prontaIl: string;
-  ritirataIl: string;
-  operatore: string;
-  saldo: string;
+type Ordine = "recenti" | "ferme" | "cliente" | "prezzo";
+
+const ORDINI: Record<Ordine, { label: string; confronta: ((a: CommessaRecord, b: CommessaRecord) => number) | null }> = {
+  recenti: { label: "Più recenti", confronta: null },
+  ferme: { label: "Ferme da più tempo", confronta: (a, b) => (giorniFerma(b) ?? -1) - (giorniFerma(a) ?? -1) },
+  cliente: { label: "Cliente A–Z", confronta: (a, b) => a.cliente.localeCompare(b.cliente, "it") },
+  prezzo: { label: "Prezzo più alto", confronta: (a, b) => (b.saldo ?? -1) - (a.saldo ?? -1) },
 };
 
-function toEditForm(c: CommessaRecord): EditForm {
-  return {
-    controlloFinale: c.controlloFinale ?? "",
-    noteChiusura: c.noteChiusura ?? "",
-    prontaIl: c.prontaIl ?? "",
-    ritirataIl: c.ritirataIl ?? "",
-    operatore: c.operatore ?? "",
-    saldo: c.saldo != null ? String(c.saldo) : "",
-  };
-}
+/** Il pulsante pieno è il passo naturale; gli altri servono a saltare una
+ * tappa o a correggere un errore. */
+const PASSI: Record<CommessaRecord["stato"], PassoCommessa[]> = {
+  in_lavorazione: [
+    { label: "Segna avvisata", stato: "pronta", className: "btn primary" },
+    { label: "Segna ritirata", stato: "ritirata", className: "btn" },
+  ],
+  pronta: [
+    { label: "Segna ritirata", stato: "ritirata", className: "btn primary" },
+    { label: "Riporta a Ordinata", stato: "in_lavorazione", className: "btn" },
+  ],
+  ritirata: [
+    { label: "Riporta ad Avvisata", stato: "pronta", className: "btn" },
+    { label: "Riporta a Ordinata", stato: "in_lavorazione", className: "btn" },
+  ],
+};
 
-export function CommesseClient({ initialCommesse, puntiPerEuro, initialQuery, clienti, operatori }: CommesseClientProps) {
+const PER_VOLTA = 50;
+
+const distinti = (valori: (string | null)[]) =>
+  [...new Set(valori.filter((v): v is string => Boolean(v)))].sort((a, b) => a.localeCompare(b, "it"));
+
+export function CommesseClient({
+  initialCommesse,
+  puntiPerEuro,
+  initialQuery,
+  clienti,
+  operatori,
+}: CommesseClientProps) {
   const confirmAction = useConfirm();
-  const [commesse, setCommesse] = useState(initialCommesse);
-  const [query, setQuery] = useState(initialQuery ?? "");
-  // Una scheda ritirata è chiusa: il cliente ha portato via la merce e non
-  // c'è più niente da fare. Resta consultabile in archivio, ma sparisce
-  // dall'elenco di lavoro, che altrimenti cresce all'infinito e nasconde
-  // le schede ancora aperte fra decine di pratiche concluse.
-  //
-  // Se però si arriva qui da un link con una ricerca che corrisponde solo
-  // a schede archiviate — dalla home o da un altro punto del gestionale —
-  // si parte già dall'archivio, invece di mostrare un elenco vuoto per una
-  // scheda che esiste.
-  const [vista, setVista] = useState<"aperte" | "archivio">(() => {
-    const q = (initialQuery ?? "").trim().toLowerCase();
-    if (!q) return "aperte";
-    // Il numero esatto vince sulla ricerca sfumata: un link diretto da "Da
-    // tenere d'occhio" passa il numero di scheda, e la tolleranza ai
-    // refusi altrimenti mescolava anche schede con un numero vicino.
-    const esatte = initialCommesse.filter((c) => c.numero.toLowerCase() === q);
-    const trovate = esatte.length
-      ? esatte
-      : initialCommesse.filter((c) =>
-          matchesQuery(
-            [c.numero, c.cliente, c.telefono, c.cellulare, c.fornitore, c.numeroOrdineCliente]
-              .filter(Boolean)
-              .join(" ")
-              .toLowerCase(),
-            q
-          )
-        );
-    return trovate.length > 0 && trovate.every((c) => c.stato === "ritirata") ? "archivio" : "aperte";
-  });
-  const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState(emptyForm);
-  const [saving, setSaving] = useState(false);
-  const [open, setOpen] = useState<string | null>(null);
-  // Copia sempre aggiornata di "open", leggibile dentro una richiesta già
-  // partita: la variabile di stato lì dentro resta ferma al valore che
-  // aveva al momento del clic.
-  const openRef = useRef<string | null>(null);
-  const [editForm, setEditForm] = useState<EditForm | null>(null);
-  const [savingEdit, setSavingEdit] = useState(false);
-  const [deleting, setDeleting] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  function showToast(message: string) {
-    setToast(message);
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2400);
-  }
-
-  // La ricerca si applica prima della divisione fra aperte e archivio, così
-  // i due contatori dicono dove sono finiti i risultati: chi cerca una
-  // scheda già chiusa vede "Archivio (1)" invece di un elenco vuoto.
-  const cercate = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return commesse;
-    // Stessa priorità della vista iniziale qui sopra: un numero di scheda
-    // esatto non deve mai mescolarsi con quelli solo vicini per un refuso.
-    const esatte = commesse.filter((c) => c.numero.toLowerCase() === q);
-    if (esatte.length) return esatte;
-    return commesse.filter((c) =>
-      matchesQuery(
-        [c.numero, c.cliente, c.telefono, c.cellulare, c.fornitore, c.numeroOrdineCliente]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase(),
-        q
-      )
-    );
-  }, [commesse, query]);
-
-  const aperteCount = useMemo(() => cercate.filter((c) => c.stato !== "ritirata").length, [cercate]);
-  const archivioCount = cercate.length - aperteCount;
-
-  const filtered = useMemo(
-    () =>
-      cercate.filter((c) => (vista === "archivio" ? c.stato === "ritirata" : c.stato !== "ritirata")),
-    [cercate, vista]
-  );
-
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    if (!form.cliente.trim() || !(form.telefono.trim() || form.cellulare.trim())) {
-      showToast("Nome cliente e almeno un numero (telefono o cellulare) sono obbligatori");
-      return;
-    }
-    // Stesso controllo del riquadro di modifica: un importo digitato male
-    // diventerebbe altrimenti un campo vuoto, e al ritiro la scheda non
-    // genererebbe punti fedeltà senza che nessuno se ne accorga.
-    const saldo = parseImporto(form.saldo);
-    if (saldo === "errore") {
-      showToast("Importo non valido nel prezzo da saldare: correggilo prima di continuare");
-      return;
-    }
-    setSaving(true);
-    try {
-      const body = await createCommessaRequest({
-        ...form,
-        indirizzo: form.indirizzo || null,
-        telefono: form.telefono || null,
-        cellulare: form.cellulare || null,
-        operatore: form.operatore || null,
-        fornitore: form.fornitore || null,
-        numeroOrdineCliente: form.numeroOrdineCliente || null,
-        richiesteParticolari: form.richiesteParticolari || null,
-        dataOrdine: form.dataOrdine || null,
-        consegnaPrevista: null,
-        acconto: null,
-        saldo,
-        controlloFinale: null,
-        noteChiusura: null,
-        prontaIl: null,
-        ritirataIl: null,
-      });
-      setCommesse(body.commesse);
-      setForm(emptyForm());
-      setCreating(false);
-      showToast(`Scheda n. ${body.commessa.numero} creata`);
-    } catch (err) {
-      showToast(networkErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function toggleOpen(c: CommessaRecord) {
-    // Mentre un salvataggio è in corso la riga non si apre né si chiude:
-    // cambiare scheda a metà scrittura porterebbe la risposta del server ad
-    // arrivare su un riquadro che mostra ormai un'altra commessa.
-    if (savingEdit) return;
-    if (open === c.numero) {
-      openRef.current = null;
-      setOpen(null);
-      setEditForm(null);
-    } else {
-      openRef.current = c.numero;
-      setOpen(c.numero);
-      setEditForm(toEditForm(c));
-    }
-  }
-
-  async function patchCommessa(numero: string, patch: Partial<CommessaRecord>, message: string) {
-    setSavingEdit(true);
-    try {
-      const body = await patchCommessaRequest(numero, patch);
-      setCommesse(body.commesse);
-      // Riallinea le sole date che imposta il server ("Segna pronta" e
-      // "Segna ritirata" le scrivono da sé): senza questo il form
-      // continuerebbe a mostrarle vuote e il salvataggio successivo le
-      // rimanderebbe a null, cancellandole dalla scheda.
-      //
-      // Solo quelle, e tramite il valore corrente del form: il salvataggio
-      // dura un paio di secondi, durante i quali l'operatore può aver
-      // corretto un importo o aperto un'altra scheda — riscrivere l'intero
-      // form con la risposta del server cancellerebbe quanto digitato, o
-      // peggio riverserebbe i dati di questa scheda su quella nel frattempo
-      // aperta.
-      const updated = (body.commesse as CommessaRecord[]).find((x) => x.numero === numero);
-      if (updated) {
-        setEditForm((f) =>
-          openRef.current === numero && f
-            ? { ...f, prontaIl: updated.prontaIl ?? "", ritirataIl: updated.ritirataIl ?? "" }
-            : f
-        );
-      }
-      showToast(message);
-    } catch (err) {
-      showToast(networkErrorMessage(err));
-    } finally {
-      setSavingEdit(false);
-    }
-  }
-
-  async function handleDelete(c: CommessaRecord) {
-    if (!(await confirmAction({ title: `Eliminare la scheda n. ${c.numero}?`, description: `La commessa di ${c.cliente} non potrà essere recuperata.`, confirmLabel: "Elimina commessa", tone: "danger" }))) return;
-    setDeleting(c.numero);
-    try {
-      const body = await deleteCommessaRequest(c.numero);
-      setCommesse(body.commesse);
-      if (openRef.current === c.numero) {
-        openRef.current = null;
-        setOpen(null);
-        setEditForm(null);
-      }
-      showToast(`Scheda n. ${c.numero} eliminata`);
-    } catch (err) {
-      showToast(networkErrorMessage(err));
-    } finally {
-      setDeleting(null);
-    }
-  }
-
-  // Converte i campi modificabili nel riquadro dettaglio nel formato del
-  // PATCH. Usata sia dal salvataggio esplicito che dai cambi di stato: se
-  // l'operatore ha digitato il saldo o le note prima di premere "Segna
-  // avvisata"/"Segna ritirata" (invece di premere prima "Salva modifiche"),
-  // quei valori non vanno persi né saltare l'accredito punti fedeltà.
-  // Restituisce null (mostrando un avviso) se il saldo non è un numero
-  // valido, invece di farlo sparire silenziosamente come null.
-  function editFormPatch(): Partial<CommessaRecord> | null {
-    if (!editForm) return {};
-    const saldo = parseImporto(editForm.saldo);
-    if (saldo === "errore") {
-      showToast("Importo non valido nel prezzo da saldare: correggilo prima di continuare");
-      return null;
-    }
+  const { commesse, aggiorna, salvataggioIniziato, toast, showToast } = useCommesse(initialCommesse);
+  // Chi arriva da un link con un numero di scheda la trova già aperta, e
+  // nella vista giusta anche se è archiviata.
+  const [arrivo] = useState(() => {
+    const trovate = initialQuery?.trim() ? cercaCommesse(initialCommesse, initialQuery, { conFornitore: true }) : [];
     return {
-      controlloFinale: editForm.controlloFinale || null,
-      noteChiusura: editForm.noteChiusura || null,
-      prontaIl: editForm.prontaIl || null,
-      ritirataIl: editForm.ritirataIl || null,
-      operatore: editForm.operatore || null,
-      saldo,
+      vista: trovate.length > 0 && trovate.every((c) => c.stato === "ritirata") ? ("ritirata" as const) : ("aperte" as const),
+      aperta: trovate.length === 1 ? trovate[0].numero : null,
     };
+  });
+  const [query, setQuery] = useState(initialQuery ?? "");
+  const [vista, setVista] = useState<Vista>(arrivo.vista);
+  const [fornitore, setFornitore] = useState("");
+  const [operatore, setOperatore] = useState("");
+  const [ordine, setOrdine] = useState<Ordine>("recenti");
+  const [quante, setQuante] = useState(PER_VOLTA);
+  const [creating, setCreating] = useState(false);
+  const [creata, setCreata] = useState<AppenaCreata | null>(null);
+  const [open, setOpen] = useState<string | null>(arrivo.aperta);
+  // Dopo un salvataggio il riquadro riparte dai dati appena scritti.
+  const [salvataggi, setSalvataggi] = useState(0);
+  const modificato = useRef(false);
+  const inSalvataggio = useRef(false);
+
+  const fornitori = useMemo(() => distinti(commesse.map((c) => c.fornitore)), [commesse]);
+  const operatoriUsati = useMemo(() => distinti(commesse.map((c) => c.operatore)), [commesse]);
+
+  // Ricerca e filtri si applicano prima della divisione per stato, così i
+  // contatori dicono dove sono finiti i risultati: chi cerca una scheda già
+  // chiusa vede "Archivio 1" invece di un elenco vuoto.
+  const cercate = useMemo(
+    () =>
+      cercaCommesse(commesse, query, { conFornitore: true }).filter(
+        (c) => (!fornitore || c.fornitore === fornitore) && (!operatore || c.operatore === operatore)
+      ),
+    [commesse, query, fornitore, operatore]
+  );
+  const elenco = useMemo(() => {
+    const visibili = cercate.filter((c) => inVista(c, vista));
+    const { confronta } = ORDINI[ordine];
+    return confronta ? [...visibili].sort(confronta) : visibili;
+  }, [cercate, vista, ordine]);
+
+  const daIncassare = useMemo(
+    () => commesse.reduce((tot, c) => (c.stato === "ritirata" ? tot : tot + (c.saldo ?? 0)), 0),
+    [commesse]
+  );
+  const aperte = commesse.filter((c) => c.stato !== "ritirata").length;
+  const filtrato = Boolean(query.trim() || fornitore || operatore);
+
+  function cambiaVista(v: Vista) {
+    setVista(v);
+    setQuante(PER_VOLTA);
   }
 
-  async function handleSaveEdit(c: CommessaRecord) {
-    if (!editForm) return;
-    const patch = editFormPatch();
-    if (!patch) return;
-    await patchCommessa(c.numero, patch, `Scheda n. ${c.numero} aggiornata`);
+  function azzeraFiltri() {
+    setQuery("");
+    setFornitore("");
+    setOperatore("");
   }
 
-  async function changeStatus(
-    c: CommessaRecord,
-    stato: CommessaRecord["stato"],
-    extra: Partial<CommessaRecord>,
-    message: string
-  ) {
-    const patch = editFormPatch();
-    if (!patch) return;
-    await patchCommessa(c.numero, { ...patch, ...extra, stato }, message);
+  async function siPuoChiudere(): Promise<boolean> {
+    // Mentre un salvataggio è in corso non si apre né si chiude niente: la
+    // risposta arriverebbe su un riquadro che mostra ormai altro.
+    if (inSalvataggio.current) return false;
+    if (!modificato.current) return true;
+    const ok = await confirmAction({
+      title: "Lasciare senza salvare?",
+      description: "Le modifiche scritte in questa scheda andranno perse.",
+      confirmLabel: "Non salvare",
+      tone: "danger",
+    });
+    if (ok) modificato.current = false;
+    return ok;
   }
+
+  async function apriNuova() {
+    if (!(await siPuoChiudere())) return;
+    setOpen(null);
+    setCreata(null);
+    setCreating((v) => !v);
+  }
+
+  async function apri(numero: string) {
+    if (!(await siPuoChiudere())) return;
+    setCreating(false);
+    setOpen((o) => (o === numero ? null : numero));
+  }
+
+  async function durante<T>(operazione: () => Promise<T>): Promise<T> {
+    inSalvataggio.current = true;
+    salvataggioIniziato();
+    try {
+      return await operazione();
+    } finally {
+      inSalvataggio.current = false;
+    }
+  }
+
+  async function crea(dati: Record<string, unknown>) {
+    const body = await durante(() => createCommessaRequest(dati));
+    aggiorna(body.commesse);
+    modificato.current = false;
+    setCreating(false);
+    azzeraFiltri();
+    cambiaVista("aperte");
+    setCreata({ ...body.commessa, giaPresente: Boolean(body.giaPresente) });
+    window.scrollTo({ top: 0 });
+  }
+
+  async function salva(c: CommessaRecord, dati: Record<string, unknown>) {
+    const { stato } = dati as { stato?: CommessaRecord["stato"] };
+    const body = await durante(() => patchCommessaRequest(c.numero, dati));
+    aggiorna(body.commesse);
+    modificato.current = false;
+    setSalvataggi((n) => n + 1);
+    const n = `Commessa n. ${c.numero}`;
+    showToast(
+      !stato
+        ? `${n} aggiornata`
+        : stato === "ritirata"
+          ? `${n} ritirata: ora è in archivio`
+          : `${n}: stato «${COMMESSA_STATUS_LABEL[stato]}»`
+    );
+    // Se la scheda esce dall'elenco che si sta guardando, il riquadro si
+    // chiude con lei.
+    const aggiornata = body.commesse.find((x) => x.numero === c.numero);
+    if (!aggiornata || !inVista(aggiornata, vista)) setOpen(null);
+  }
+
+  async function elimina(c: CommessaRecord) {
+    if (
+      !(await confirmAction({
+        title: `Eliminare la commessa n. ${c.numero}?`,
+        description: `La commessa di ${c.cliente} non potrà essere recuperata.${
+          c.puntiAssegnati ? " I punti fedeltà già accreditati al cliente restano." : ""
+        }`,
+        confirmLabel: "Elimina commessa",
+        tone: "danger",
+      }))
+    )
+      return;
+    try {
+      aggiorna((await durante(() => deleteCommessaRequest(c.numero))).commesse);
+      modificato.current = false;
+      setOpen(null);
+      setCreata((x) => (x?.numero === c.numero ? null : x));
+      showToast(`Commessa n. ${c.numero} eliminata`);
+    } catch (err) {
+      showToast(networkErrorMessage(err));
+    }
+  }
+
+  // Con zero punti per euro il programma è in pausa: niente da dire.
+  const notaSaldo = puntiPerEuro <= 0 ? undefined : `Al ritiro genera punti fedeltà per il cliente (${puntiPerEuro.toLocaleString("it-IT")} ${
+    puntiPerEuro === 1 ? "punto" : "punti"
+  } per euro).`;
 
   return (
-    <div className="wrap wide">
+    <div className="wrap wide commesse">
       <header className="page-header with-action">
         <div className="page-header-text">
           <h1>Commesse</h1>
           <p className="sub">
-            {commesse.length} schede lavoro · vendite e riparazioni, stesso modulo di sempre ma digitale
+            {aperte === 1 ? "1 aperta" : `${aperte} aperte`}
+            {daIncassare > 0 ? ` · ${fmtEuro(daIncassare)} da incassare alla consegna` : ""}
           </p>
         </div>
-        <button className="btn primary" type="button" onClick={() => setCreating((v) => !v)}>
-          {creating ? "Annulla" : "+ Nuova scheda"}
-        </button>
+        {creating ? null : (
+          <button className="btn primary" type="button" onClick={apriNuova}>
+            + Nuova commessa
+          </button>
+        )}
       </header>
 
+      {creata ? <AvvisoCreata creata={creata} onChiudi={() => setCreata(null)} /> : null}
+
       {creating ? (
-        <div className="panel">
-          <form onSubmit={handleCreate}>
-            <div className="field">
-              <label>Cliente</label>
-              <AutocompleteInput
-                value={form.cliente}
-                onChange={(v) => setForm({ ...form, cliente: v })}
-                options={clienti.map((c) => ({ value: c.nome, sublabel: c.telefono }))}
-                onSelect={(o) => {
-                  if (!form.telefono) {
-                    const match = clienti.find((c) => c.nome === o.value);
-                    if (match?.telefono) setForm({ ...form, cliente: o.value, telefono: match.telefono });
-                  }
-                }}
-              />
-            </div>
-            <div className="field">
-              <label>Indirizzo</label>
-              <input value={form.indirizzo} onChange={(e) => setForm({ ...form, indirizzo: e.target.value })} />
-            </div>
-            <div className="field-row">
-              <div className="field">
-                <label>Telefono</label>
-                <input value={form.telefono} onChange={(e) => setForm({ ...form, telefono: e.target.value })} />
-              </div>
-              <div className="field">
-                <label>Cellulare</label>
-                <input value={form.cellulare} onChange={(e) => setForm({ ...form, cellulare: e.target.value })} />
-              </div>
-            </div>
-            <div className="field">
-              <label>Che lavoro è?</label>
-              <div className="chips">
-                <button
-                  type="button"
-                  className={`chip ${form.vendita ? "active" : ""}`}
-                  onClick={() => setForm({ ...form, vendita: !form.vendita })}
-                >
-                  Vendita
-                </button>
-                <button
-                  type="button"
-                  className={`chip ${form.riparazione ? "active" : ""}`}
-                  onClick={() => setForm({ ...form, riparazione: !form.riparazione })}
-                >
-                  Riparazione
-                </button>
-              </div>
-            </div>
-            <div className="field">
-              <label>Operatore</label>
-              <select value={form.operatore} onChange={(e) => setForm({ ...form, operatore: e.target.value })}>
-                <option value="">—</option>
-                {operatori.map((o) => (
-                  <option key={o} value={o}>
-                    {o}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field-row">
-              <div className="field">
-                <label>Fornitore (facoltativo)</label>
-                <input
-                  value={form.fornitore}
-                  onChange={(e) => setForm({ ...form, fornitore: e.target.value })}
-                  placeholder="Da chi si ordina"
-                />
-              </div>
-              <div className="field">
-                <label>N. ordine cliente (facoltativo)</label>
-                <input
-                  value={form.numeroOrdineCliente}
-                  onChange={(e) => setForm({ ...form, numeroOrdineCliente: e.target.value })}
-                  placeholder="Numero usato dal cliente nei loro sistemi"
-                />
-              </div>
-            </div>
-            <div className="field">
-              <label>Richieste del cliente</label>
-              <textarea
-                rows={2}
-                value={form.richiesteParticolari}
-                onChange={(e) => setForm({ ...form, richiesteParticolari: e.target.value })}
-              />
-            </div>
-            <div className="field-row">
-              <div className="field">
-                <label>Data ordine</label>
-                <input
-                  type="date"
-                  value={form.dataOrdine}
-                  onChange={(e) => setForm({ ...form, dataOrdine: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label>Prezzo da saldare alla consegna €</label>
-                <input
-                  inputMode="decimal"
-                  value={form.saldo}
-                  onChange={(e) => setForm({ ...form, saldo: e.target.value })}
-                />
-              </div>
-            </div>
-            <p className="hint" style={{ marginTop: -8, marginBottom: 14 }}>
-              Il saldo pagato, al ritiro, genera punti fedeltà per il cliente ({puntiPerEuro} punt
-              {puntiPerEuro === 1 ? "o" : "i"} per euro).
-            </p>
-            <div className="field">
-              <label>Serve altro</label>
-              <div className="chips">
-                {(
-                  [
-                    ["richiestaMedica", "Prescrizione medica"],
-                    ["documentazione", "Documentazione"],
-                    ["documentazioneDiagnostica", "Referto diagnostico"],
-                    ["altro", "Altro"],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`chip ${form[key] ? "active" : ""}`}
-                    onClick={() => setForm({ ...form, [key]: !form[key] })}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="card-actions">
-              <button className="btn primary" type="submit" disabled={saving}>
-                {saving ? "Creazione…" : "Crea scheda"}
-              </button>
-            </div>
-          </form>
-        </div>
+        <section className="panel" aria-label="Nuova commessa">
+          <h2>Nuova commessa</h2>
+          <CommessaForm
+            completo
+            commessa={null}
+            clienti={clienti}
+            operatori={operatori}
+            notaSaldo={notaSaldo}
+            onSalva={crea}
+            onAnnulla={apriNuova}
+            onModificato={(m) => {
+              modificato.current = m;
+            }}
+          />
+        </section>
       ) : null}
 
-      <div className="panel">
+      <div className="commesse-tessere" role="group" aria-label="Quali commesse mostrare">
+        {VISTE.map((v) => {
+          const n = cercate.filter((c) => inVista(c, v.key)).length;
+          return (
+            <button
+              key={v.key}
+              type="button"
+              className={v.key === "ferme" && n > 0 ? "allerta" : ""}
+              aria-pressed={vista === v.key}
+              onClick={() => cambiaVista(v.key)}
+            >
+              <b>{n}</b>
+              <span>{v.label}</span>
+              <small>{v.nota}</small>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="panel commesse-elenco">
         <input
           className="searchbox"
-          placeholder="Cerca per numero, cliente, telefono, fornitore…"
+          type="search"
+          aria-label="Cerca una commessa"
+          placeholder="Numero, cliente, telefono, fornitore o articolo…"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setQuante(PER_VOLTA);
+          }}
         />
-        <div className="chips" style={{ margin: "12px 0 14px" }}>
-          <button
-            type="button"
-            className={`chip ${vista === "aperte" ? "active" : ""}`}
-            onClick={() => setVista("aperte")}
-          >
-            Da lavorare ({aperteCount})
-          </button>
-          <button
-            type="button"
-            className={`chip ${vista === "archivio" ? "active" : ""}`}
-            onClick={() => setVista("archivio")}
-          >
-            Archivio ({archivioCount})
-          </button>
+        <div className="commesse-filtri">
+          <Filtro etichetta="Fornitore" tutti="Tutti i fornitori" valore={fornitore} voci={fornitori} onChange={setFornitore} />
+          <Filtro etichetta="Operatore" tutti="Tutti gli operatori" valore={operatore} voci={operatoriUsati} onChange={setOperatore} />
+          <select aria-label="Ordina per" value={ordine} onChange={(e) => setOrdine(e.target.value as Ordine)}>
+            {Object.entries(ORDINI).map(([k, o]) => (
+              <option key={k} value={k}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          {filtrato ? (
+            <button type="button" className="btn ghost" onClick={azzeraFiltri}>
+              Azzera filtri
+            </button>
+          ) : null}
         </div>
-        {filtered.length === 0 ? (
-          <p className="hint" style={{ margin: 0 }}>
-            {commesse.length === 0
-              ? "Nessuna scheda ancora registrata."
-              : query.trim()
-                ? vista === "aperte" && archivioCount > 0
-                  ? `Nessuna scheda aperta corrisponde alla ricerca, ma ${archivioCount === 1 ? "ce n'è una" : `ce ne sono ${archivioCount}`} in archivio.`
-                  : "Nessuna scheda corrisponde alla ricerca."
-                : vista === "archivio"
-                  ? "Nessuna scheda ritirata: l'archivio è vuoto."
-                  : "Nessuna scheda da lavorare: sono state tutte ritirate."}
-          </p>
-        ) : (
-          <div className="admin-table-wrap">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th></th>
-                  <th>N.</th>
-                  <th>Cliente</th>
-                  <th>Fornitore</th>
-                  <th>Tipo</th>
-                  <th>Prezzo da saldare</th>
-                  <th>Stato</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((c) => {
-                  const isOpen = open === c.numero;
-                  return (
-                    <Fragment key={c.numero}>
-                      <tr className="clickable-row" onClick={() => toggleOpen(c)}>
-                        <td>{isOpen ? "▾" : "▸"}</td>
-                        <td>{c.numero}</td>
-                        <td>{c.cliente}</td>
-                        <td>{c.fornitore ?? "—"}</td>
-                        <td>{[c.vendita && "Vendita", c.riparazione && "Riparazione"].filter(Boolean).join(" + ") || "—"}</td>
-                        <td>{fmtEuro(c.saldo)}</td>
-                        <td>
-                          <span className={`pill ${STATUS_PILL[c.stato]}`}>{COMMESSA_STATUS_LABEL[c.stato]}</span>
-                        </td>
-                      </tr>
-                      {isOpen && editForm ? (
-                        <tr>
-                          <td colSpan={7}>
-                            <div className="client-history">
-                              <div className="status-steps">
-                                {commessaSteps(c.stato).map((s) => (
-                                  <span key={s.label} className={`status-step ${s.className}`}>
-                                    {s.label}
-                                  </span>
-                                ))}
-                              </div>
-                              <div className="meta" style={{ marginBottom: 10 }}>
-                                {c.indirizzo ? `${c.indirizzo} · ` : ""}
-                                {c.telefono ? `Tel. ${c.telefono} · ` : ""}
-                                {c.cellulare ? `Cell. ${c.cellulare} · ` : ""}
-                                {c.operatore ? `A cura di: ${c.operatore} · ` : ""}
-                                {c.fornitore ? `Fornitore: ${c.fornitore} · ` : ""}
-                                {c.numeroOrdineCliente ? `N. ordine cliente: ${c.numeroOrdineCliente} · ` : ""}
-                                Ordinato il {fmtDate(c.dataOrdine)}
-                                {c.richiesteParticolari ? ` · Richieste: ${c.richiesteParticolari}` : ""}
-                                {[
-                                  c.richiestaMedica && "Prescrizione medica",
-                                  c.documentazione && "Documentazione",
-                                  c.documentazioneDiagnostica && "Referto diagnostico",
-                                  c.altro && "Altro",
-                                ]
-                                  .filter(Boolean)
-                                  .map((t) => ` · ${t}`)
-                                  .join("")}
-                              </div>
 
-                              <div className="card-actions" style={{ marginBottom: 10 }}>
-                                {c.stato !== "pronta" ? (
-                                  <button
-                                    className="btn"
-                                    type="button"
-                                    disabled={savingEdit}
-                                    onClick={() =>
-                                      changeStatus(
-                                        c,
-                                        "pronta",
-                                        { prontaIl: editForm?.prontaIl || todayIso() },
-                                        `Scheda n. ${c.numero} avvisata`
-                                      )
-                                    }
-                                  >
-                                    Segna avvisata
-                                  </button>
-                                ) : null}
-                                {c.stato !== "ritirata" ? (
-                                  <button
-                                    className="btn"
-                                    type="button"
-                                    disabled={savingEdit}
-                                    onClick={() =>
-                                      changeStatus(
-                                        c,
-                                        "ritirata",
-                                        { ritirataIl: editForm?.ritirataIl || todayIso() },
-                                        `Scheda n. ${c.numero} ritirata — spostata in archivio`
-                                      )
-                                    }
-                                  >
-                                    Segna ritirata
-                                  </button>
-                                ) : null}
-                                {c.stato !== "in_lavorazione" ? (
-                                  <button
-                                    className="btn"
-                                    type="button"
-                                    disabled={savingEdit}
-                                    onClick={() =>
-                                      changeStatus(c, "in_lavorazione", {}, `Scheda n. ${c.numero} riportata in lavorazione`)
-                                    }
-                                  >
-                                    Riporta in lavorazione
-                                  </button>
-                                ) : null}
-                              </div>
-
-                              <div className="field-row">
-                                <div className="field">
-                                  <label>Operatore</label>
-                                  <select
-                                    value={editForm.operatore}
-                                    onChange={(e) => setEditForm({ ...editForm, operatore: e.target.value })}
-                                    disabled={savingEdit}
-                                  >
-                                    <option value="">—</option>
-                                    {operatori.map((o) => (
-                                      <option key={o} value={o}>
-                                        {o}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-                                <div className="field">
-                                  <label>Prezzo da saldare alla consegna €</label>
-                                  <input
-                                    inputMode="decimal"
-                                    value={editForm.saldo}
-                                    onChange={(e) => setEditForm({ ...editForm, saldo: e.target.value })}
-                                    disabled={savingEdit}
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="field">
-                                <label>Controllo finale</label>
-                                <div className="chips">
-                                  <button
-                                    type="button"
-                                    className={`chip ${editForm.controlloFinale === "ok" ? "active" : ""}`}
-                                    onClick={() =>
-                                      setEditForm({ ...editForm, controlloFinale: editForm.controlloFinale === "ok" ? "" : "ok" })
-                                    }
-                                  >
-                                    Tutto ok
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className={`chip ${editForm.controlloFinale === "problema" ? "active" : ""}`}
-                                    onClick={() =>
-                                      setEditForm({
-                                        ...editForm,
-                                        controlloFinale: editForm.controlloFinale === "problema" ? "" : "problema",
-                                      })
-                                    }
-                                  >
-                                    Da sistemare
-                                  </button>
-                                </div>
-                              </div>
-                              <div className="field">
-                                <label>Note di chiusura</label>
-                                <textarea
-                                  rows={2}
-                                  value={editForm.noteChiusura}
-                                  onChange={(e) => setEditForm({ ...editForm, noteChiusura: e.target.value })}
-                                  disabled={savingEdit}
-                                />
-                              </div>
-                              <div className="field-row">
-                                <div className="field">
-                                  <label>Avvisato il</label>
-                                  <input
-                                    type="date"
-                                    value={editForm.prontaIl}
-                                    onChange={(e) => setEditForm({ ...editForm, prontaIl: e.target.value })}
-                                    disabled={savingEdit}
-                                  />
-                                </div>
-                                <div className="field">
-                                  <label>Ritirato il</label>
-                                  <input
-                                    type="date"
-                                    value={editForm.ritirataIl}
-                                    onChange={(e) => setEditForm({ ...editForm, ritirataIl: e.target.value })}
-                                    disabled={savingEdit}
-                                  />
-                                </div>
-                              </div>
-                              <div className="card-actions">
-                                <button
-                                  className="btn primary"
-                                  type="button"
-                                  disabled={savingEdit}
-                                  onClick={() => handleSaveEdit(c)}
-                                >
-                                  {savingEdit ? "Salvataggio…" : "Salva modifiche"}
-                                </button>
-                                <a
-                                  className="btn"
-                                  href={`/api/documento-commessa?numero=${encodeURIComponent(c.numero)}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  Scarica PDF
-                                </a>
-                                <button
-                                  className="btn danger"
-                                  type="button"
-                                  disabled={deleting === c.numero}
-                                  onClick={() => handleDelete(c)}
-                                >
-                                  {deleting === c.numero ? "…" : "Elimina"}
-                                </button>
-                              </div>
-                            </div>
-                          </td>
-                        </tr>
-                      ) : null}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
+        {elenco.length === 0 ? (
+          <div className="commesse-vuoto">
+            {commesse.length === 0 ? (
+              <p>Nessuna commessa ancora registrata. La prima si crea con «Nuova commessa».</p>
+            ) : filtrato ? (
+              <>
+                <p>
+                  {cercate.length > 0
+                    ? `Niente qui con questi filtri, ma altrove ${cercate.length === 1 ? "c'è una commessa" : `ci sono ${cercate.length} commesse`}: guarda i numeri qui sopra.`
+                    : "Nessuna commessa corrisponde alla ricerca."}
+                </p>
+                <button type="button" className="btn" onClick={azzeraFiltri}>
+                  Azzera filtri
+                </button>
+              </>
+            ) : (
+              <p>{VISTE.find((v) => v.key === vista)?.vuota}</p>
+            )}
           </div>
+        ) : (
+          <>
+            <div className="commesse-colonne" aria-hidden="true">
+              <span>N.</span>
+              <span>Cliente e ordine</span>
+              <span>Fornitore</span>
+              <span>Prezzo</span>
+              <span>Stato</span>
+            </div>
+            <ul className="commesse-righe">
+              {elenco.slice(0, quante).map((c) => {
+                const isOpen = open === c.numero;
+                return (
+                  <li key={c.numero} className={isOpen ? "aperta" : ""}>
+                    <button
+                      type="button"
+                      className="commesse-riga"
+                      aria-expanded={isOpen}
+                      aria-controls={isOpen ? `commessa-${c.numero}` : undefined}
+                      onClick={() => apri(c.numero)}
+                    >
+                      <span className="commesse-riga-num">{c.numero}</span>
+                      <span className="commesse-riga-chi">
+                        <strong>{c.cliente}</strong>
+                        {c.richiesteParticolari ? <span>{c.richiesteParticolari}</span> : null}
+                        <small>
+                          {[tipoCommessa(c), quandoCommessa(c), c.operatore].filter(Boolean).join(" · ")}
+                        </small>
+                      </span>
+                      <span className="commesse-riga-fornitore">{c.fornitore}</span>
+                      <span className="commesse-riga-prezzo">{c.saldo != null ? fmtEuro(c.saldo) : "—"}</span>
+                      <StatoCommessa commessa={c} />
+                      <svg className="commesse-freccia" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="m6 9 6 6 6-6" />
+                      </svg>
+                    </button>
+                    {isOpen ? (
+                      <div className="commesse-dettaglio" id={`commessa-${c.numero}`}>
+                        <CommessaForm
+                          key={salvataggi}
+                          completo
+                          commessa={c}
+                          clienti={clienti}
+                          operatori={operatori}
+                          notaSaldo={
+                            c.puntiAssegnati
+                              ? "I punti fedeltà sono già stati accreditati: correggendo il prezzo si aggiusta la differenza."
+                              : notaSaldo
+                          }
+                          onSalva={(dati) => salva(c, dati)}
+                          onAnnulla={() => apri(c.numero)}
+                          onModificato={(m) => {
+                            modificato.current = m;
+                          }}
+                          passi={PASSI[c.stato]}
+                          accantoAiPassi={
+                            <>
+                              <LinkStampa numero={c.numero} />
+                              {[c.telefono, c.cellulare]
+                                .filter((t): t is string => Boolean(t))
+                                .map((t) => (
+                                  <Telefono key={t} numero={t} />
+                                ))}
+                            </>
+                          }
+                          comandi={
+                            <button className="btn danger" type="button" onClick={() => elimina(c)}>
+                              Elimina
+                            </button>
+                          }
+                        />
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
         )}
+        {elenco.length > quante ? (
+          <button type="button" className="btn commesse-altre" onClick={() => setQuante((n) => n + PER_VOLTA)}>
+            Mostra altre ({elenco.length - quante})
+          </button>
+        ) : null}
       </div>
       <Toast message={toast} />
     </div>
+  );
+}
+
+function Filtro({
+  etichetta,
+  tutti,
+  valore,
+  voci,
+  onChange,
+}: {
+  etichetta: string;
+  tutti: string;
+  valore: string;
+  voci: string[];
+  onChange: (v: string) => void;
+}) {
+  // Con una voce sola non c'è niente da filtrare.
+  if (voci.length < 2 && !valore) return null;
+  return (
+    <select aria-label={etichetta} value={valore} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{tutti}</option>
+      {voci.map((v) => (
+        <option key={v} value={v}>
+          {v}
+        </option>
+      ))}
+    </select>
   );
 }

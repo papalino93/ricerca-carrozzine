@@ -1,0 +1,849 @@
+/* Home del banco e pagina "Da tenere d'occhio".
+
+   Testata, orologio e cerchi colorati delle sezioni riusano le classi
+   desk- / deskw- di globals.css; qui sta ciò che è solo di queste due
+   pagine. */
+
+/* ---------- Testata ---------- */
+/* La testata sta sopra il resto perché il menu della ricerca le esce sotto. */
+.home .desk-header {
+  position: relative;
+  z-index: 20;
+}
+
+.home .deskw-desc {
+  text-transform: none;
+}
+
+.home .deskw-desc::first-letter {
+  text-transform: uppercase;
+}
+
+.home .deskw-hour {
+  white-space: nowrap;
+}
+
+/* Meteo non ancora arrivato: le colonne ci sono già, della misura che
+   avranno, così la testata non si riassesta quando compare. */
+.home .deskw-attesa {
+  min-width: 96px;
+}
+
+.home .deskw-attesa .deskw-big,
+.home .deskw-attesa .deskw-desc {
+  color: var(--ink-soft);
+  opacity: 0.55;
+}
+
+.home .desk-admin-link:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+/* ---------- Ricerca ---------- */
+.home-search {
+  position: relative;
+  flex: 1 1 420px;
+  min-width: 260px;
+  max-width: 620px;
+}
+
+.home-search .desk-search {
+  padding: 8px 8px 8px 18px;
+}
+
+.home-search .desk-search:focus-within {
+  border-color: transparent;
+  box-shadow: 0 0 0 3px #b9dfa6;
+}
+
+.home-search-clear {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.home-search-clear:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+.home-search-kbd {
+  flex-shrink: 0;
+  min-width: 24px;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink-soft);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-align: center;
+}
+
+@media not all and (hover: hover) and (pointer: fine) {
+  .home-search-kbd {
+    display: none;
+  }
+}
+
+.home-search-menu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  max-height: min(68vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 22px 44px -16px rgba(23, 48, 27, 0.5);
+}
+
+.home-search-menu .autocomplete-group-label {
+  font-size: 11px;
+  padding-top: 10px;
+}
+
+.home-search-option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 14px;
+  padding: 10px;
+  border-radius: 9px;
+  color: var(--ink);
+  text-decoration: none;
+  scroll-margin: 34px 0 8px;
+}
+
+.home-search-option.active {
+  background: var(--accent-bg);
+}
+
+.home-search-option .autocomplete-option-label {
+  font-size: 14.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.home-search-option .autocomplete-option-sub {
+  font-size: 13px;
+  text-align: right;
+}
+
+.home-search-option.altri .autocomplete-option-label {
+  font-size: 13px;
+  color: var(--accent-ink);
+}
+
+.home-search-note,
+.home-search-empty p {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 13.5px;
+  color: var(--ink-soft);
+  line-height: 1.45;
+}
+
+.home-search-empty b {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.home-search-note.warn,
+.home-search-empty p.warn {
+  color: var(--broken-fg);
+}
+
+/* ---------- Sezioni ---------- */
+.home-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.home-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 112px;
+  padding: 18px 20px;
+  background: linear-gradient(160deg, var(--surface) 45%, color-mix(in srgb, var(--surface) 40%, var(--cbg)) 100%);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  color: var(--ink);
+  text-decoration: none;
+  box-shadow: 0 1px 2px rgba(23, 48, 27, 0.05), 0 4px 14px rgba(23, 48, 27, 0.07);
+  transition: border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.home-tile-text {
+  min-width: 0;
+}
+
+.home-tile-label {
+  display: block;
+  font-family: var(--heading);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.home-tile-sub {
+  display: block;
+  margin-top: 3px;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--ink-soft);
+}
+
+/* Fuori dal flusso: il numero arriva dopo il resto della pagina e non deve
+   spostare nulla quando compare. */
+.home-tile-badge {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--cbg);
+  color: var(--c);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .home-tile:hover {
+    transform: translateY(-2px);
+    border-color: var(--c);
+    box-shadow: 0 14px 28px -16px rgba(23, 48, 27, 0.42);
+  }
+}
+
+.home-tile:focus-visible,
+.home-shortcuts a:focus-visible,
+.watch-filters a:focus-visible,
+.home-watch a:focus-visible,
+.watch-page .watch-card a:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.home-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 16px;
+}
+
+.home-shortcuts a {
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.home-shortcuts a:hover {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+/* ---------- Da tenere d'occhio ---------- */
+.home-watch {
+  padding: 20px 22px 22px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: 0 2px 5px rgba(23, 48, 27, 0.05), 0 18px 44px -30px rgba(23, 48, 27, 0.32);
+}
+
+.home-watch-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.home-watch-head h2 {
+  margin: 0;
+  font-family: var(--heading);
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.home-watch-all {
+  color: var(--accent-ink);
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.home-watch-all:hover {
+  text-decoration: underline;
+}
+
+.home-watch .banner {
+  margin: 12px 0 0;
+}
+
+.home-watch-band h3,
+.watch-band h2 {
+  margin: 14px 0 8px;
+  font-family: var(--sans);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--ink-soft);
+}
+
+/* Flex e non griglia: con tre gruppi su due colonne (tablet) l'ultimo si
+   allarga invece di lasciare un buco accanto. */
+.home-watch-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.home-watch-grid > * {
+  flex: 1 1 300px;
+}
+
+.home-watch-ok {
+  margin-top: 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--ok-line);
+  border-radius: 14px;
+  background: var(--ok-bg);
+  color: var(--ink);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+.watch-card {
+  --w: #48637d;
+  --wbg: #eaf0f6;
+  --wline: #c7d5e2;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--wline);
+  border-top: 3px solid var(--w);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--wbg) 45%, white);
+}
+
+.watch-urgent {
+  --w: #965500;
+  --wbg: #fff2dc;
+  --wline: #f1c77e;
+}
+
+.watch-order {
+  --w: #2f5a8a;
+  --wbg: #e7eff7;
+  --wline: #c6d8ec;
+}
+
+.watch-broken {
+  --w: #b23325;
+  --wbg: #fdebea;
+  --wline: #f2beb9;
+}
+
+.watch-check {
+  --w: #4f59b6;
+  --wbg: #edf0ff;
+  --wline: #cbd1f5;
+}
+
+.watch-clean {
+  --w: #076f6c;
+  --wbg: #e4f6f4;
+  --wline: #b9e0dc;
+}
+
+.watch-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 2px 4px 8px;
+  color: var(--w);
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-decoration: none;
+}
+
+a.watch-head:hover .watch-label {
+  text-decoration: underline;
+}
+
+.watch-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--w);
+}
+
+.watch-count {
+  margin-left: auto;
+  padding: 2px 9px;
+  border: 1px solid var(--wline);
+  border-radius: 999px;
+  background: var(--wbg);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.watch-card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.watch-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.watch-row + .watch-row {
+  margin-top: 5px;
+}
+
+.watch-row-link {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 10px 6px 7px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 14px;
+  text-decoration: none;
+  transition: border-color 0.16s ease;
+}
+
+.watch-row-link:hover {
+  border-color: var(--w);
+}
+
+.watch-code {
+  flex-shrink: 0;
+  min-width: 38px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: var(--wbg);
+  color: var(--w);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.watch-who {
+  flex: 1;
+  min-width: 0;
+}
+
+.watch-rest {
+  display: block;
+  overflow: hidden;
+  color: var(--ink-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watch-rest b {
+  color: var(--ink);
+}
+
+.watch-when {
+  flex-shrink: 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  text-align: right;
+}
+
+.watch-when.urgent {
+  color: var(--broken-fg);
+  font-weight: 700;
+}
+
+.watch-more {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 4px;
+  color: var(--w);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.watch-more:hover {
+  text-decoration: underline;
+}
+
+/* Nella home una card è larga un terzo di pagina: il "quando" va sotto, così
+   il nome del cliente ha tutta la riga. */
+.home-watch .watch-row-link {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  row-gap: 0;
+}
+
+.home-watch .watch-code {
+  grid-row: span 2;
+}
+
+.home-watch .watch-when {
+  grid-column: 2;
+  text-align: left;
+}
+
+/* Senza "quando" (magazzino) il nome resta centrato sull'altezza del codice. */
+.home-watch .watch-who:last-child {
+  grid-row: span 2;
+}
+
+/* ---------- Pagina completa ---------- */
+.watch-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.watch-filters a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.watch-filters a:hover {
+  border-color: var(--accent);
+}
+
+.watch-filters a span {
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.watch-filters a.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.watch-filters a.active span {
+  color: #fff;
+}
+
+.watch-band .watch-card + .watch-card {
+  margin-top: 12px;
+}
+
+.watch-azione {
+  margin: -4px 4px 10px;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+}
+
+.watch-nota {
+  display: block;
+  margin-top: 1px;
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watch-tel {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 7px;
+  min-width: 142px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--accent-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.watch-tel:hover {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.watch-tel svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+}
+
+/* ---------- Schermi più stretti ---------- */
+@media (max-width: 1180px) {
+  .home-search {
+    order: 3;
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .home-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
+  .home.desk {
+    padding: 14px 12px 24px;
+  }
+
+  /* Logo, Amministrazione ed Esci su una riga; poi la ricerca, che è la
+     cosa che si usa; il meteo per ultimo. */
+  .home .desk-top {
+    gap: 10px;
+  }
+
+  .home .desk-top-right {
+    display: contents;
+  }
+
+  .home .desk-brand {
+    margin-right: auto;
+  }
+
+  .home .desk-brand-chip {
+    padding: 7px 9px;
+  }
+
+  .home .desk-brand img {
+    height: 28px;
+  }
+
+  .home .desk-admin-link {
+    padding: 12px 11px;
+  }
+
+  .home .deskw {
+    order: 4;
+    padding: 7px 2px;
+  }
+
+  /* Senza meteo resta la sola data: su una riga, con il giorno del mese che
+     altrimenti sotto i 420px sparisce. */
+  .home .deskw-col:only-child {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .home .deskw-col:only-child .deskw-desc {
+    display: block;
+    font-size: 13px;
+  }
+
+  .home-search {
+    min-width: 0;
+  }
+
+  .home-search .desk-search {
+    gap: 8px;
+    padding-left: 14px;
+  }
+
+  .home-search-menu {
+    max-height: 56dvh;
+  }
+
+  .home-search-option {
+    flex-direction: column;
+  }
+
+  .home-search-option .autocomplete-option-sub {
+    text-align: left;
+  }
+
+  .home-tiles {
+    gap: 10px;
+  }
+
+  .home-tile {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    min-height: 0;
+    padding: 14px;
+    border-radius: 16px;
+  }
+
+  .home-tile .desk-tile-icon {
+    width: 44px;
+    height: 44px;
+  }
+
+  .home-tile .desk-tile-icon svg {
+    width: 23px;
+    height: 23px;
+  }
+
+  .home-tile-label {
+    font-size: 18px;
+  }
+
+  .home-tile-sub {
+    font-size: 13px;
+  }
+
+  .home-shortcuts {
+    gap: 6px;
+  }
+
+  .home-shortcuts a {
+    padding: 13px 9px;
+    font-size: 12.5px;
+    letter-spacing: -0.01em;
+  }
+
+  .home-watch {
+    padding: 16px 12px;
+  }
+
+  .home-watch-grid {
+    flex-direction: column;
+  }
+
+  .home-watch-grid > * {
+    flex: none;
+  }
+
+  /* Del magazzino fermo sul telefono bastano i numeri: ogni riga porta al
+     suo elenco, e la pagina non diventa un rotolo da scorrere. */
+  .home-watch-band.magazzino .home-watch-grid {
+    gap: 8px;
+  }
+
+  .home-watch-band.magazzino ul,
+  .home-watch-band.magazzino .watch-more {
+    display: none;
+  }
+
+  .home-watch-band.magazzino .watch-card {
+    padding: 0;
+    border-top-width: 1px;
+    border-left: 3px solid var(--w);
+  }
+
+  .home-watch-band.magazzino .watch-head {
+    min-height: 46px;
+    padding: 0 12px;
+  }
+
+  /* Il telefono scorre i filtri di lato, su una riga sola. */
+  .watch-filters {
+    flex-wrap: nowrap;
+    margin: 0 -16px 6px;
+    padding: 4px 16px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .watch-filters a {
+    min-height: 44px;
+  }
+
+  /* Il filtro scelto resta visibile anche quando sarebbe l'ultimo della riga. */
+  .watch-filters a.active {
+    order: -1;
+  }
+
+  .watch-page .watch-row-link {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 0;
+  }
+
+  .watch-page .watch-code {
+    grid-row: span 2;
+  }
+
+  .watch-page .watch-when {
+    grid-column: 2;
+    text-align: left;
+  }
+
+  .watch-page .watch-who:last-child {
+    grid-row: span 2;
+  }
+
+  .watch-page .watch-rest,
+  .watch-page .watch-nota {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .watch-tel {
+    min-width: 48px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .watch-tel span {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-tile,
+  .watch-row-link {
+    transition: none;
+  }
+
+  .home-tile:hover {
+    transform: none;
+  }
+}

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireBasicAuth } from "@/lib/basic-auth";
 import { registraAttivita } from "@/lib/attivita";
-import { getSettings, saveSettings, type CompanySettings } from "@/lib/settings";
+import { requireBasicAuth } from "@/lib/basic-auth";
+import { leggiCorpo, rispostaErrore } from "@/lib/impostazioni-validazione";
+import { aggiornaSettings, getSettings } from "@/lib/settings";
 
 export const runtime = "nodejs";
 
@@ -16,26 +17,20 @@ export async function GET(req: NextRequest) {
     const settings = await getSettings();
     return NextResponse.json({ settings });
   } catch (err) {
-    return NextResponse.json(
-      { error: (err as Error).message },
-      { status: 500 }
-    );
+    return rispostaErrore(err);
   }
 }
 
+// Accetta anche solo alcune impostazioni: le altre restano invariate.
 export async function POST(req: NextRequest) {
   const unauthorized = await requireBasicAuth(req);
   if (unauthorized) return unauthorized;
 
   try {
-    const body = (await req.json()) as CompanySettings;
-    await saveSettings(body);
+    const settings = await aggiornaSettings(await leggiCorpo(req));
     registraAttivita(req, { azione: "Impostazioni modificate" });
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, settings });
   } catch (err) {
-    return NextResponse.json(
-      { error: (err as Error).message },
-      { status: 500 }
-    );
+    return rispostaErrore(err);
   }
 }

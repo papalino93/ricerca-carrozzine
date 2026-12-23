@@ -1,5 +1,6 @@
-import { Image, StyleSheet, Text, View } from "@react-pdf/renderer";
+import { Image, Path, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
 import type { CompanySettings } from "@/lib/settings";
+import { LogoMedicalCenter } from "./logo";
 
 /**
  * Palette e stili di base condivisi da tutti i documenti PDF del fascicolo
@@ -20,15 +21,16 @@ export const LINE = "#e1e7df";
 // senza errori). Comportamento verificato isolatamente, vedi git history.
 export const sharedStyles = StyleSheet.create({
   page: { padding: 44, fontSize: 9.5, color: INK, fontFamily: "Helvetica" },
-  headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
-  logo: { maxWidth: 140, maxHeight: 54, objectFit: "contain" },
-  companyName: { fontSize: 13, fontWeight: 700, color: INK },
+  headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 14 },
   companyBlock: { alignItems: "flex-end", maxWidth: 260 },
   companyLine: { fontSize: 8, color: INK_SOFT, textAlign: "right" },
-  titleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end", marginTop: 20 },
-  title: { fontSize: 15, fontWeight: 700, color: INK, textTransform: "uppercase", letterSpacing: 0.4 },
+  titleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end", marginTop: 4 },
+  title: { fontSize: 14, fontWeight: 700, color: INK, textTransform: "uppercase", letterSpacing: 0.2 },
   sub: { fontSize: 9, color: INK_SOFT, marginTop: 2, lineHeight: 1.4 },
-  metaBlock: { alignItems: "flex-end" },
+  // flexShrink 0 qui e flex 1 sul titolo: un titolo lungo va a capo, invece
+  // di finire stampato sopra lo stato della fascicolazione.
+  titleBox: { flex: 1, paddingRight: 16 },
+  metaBlock: { alignItems: "flex-end", flexShrink: 0 },
   metaLine: { fontSize: 8, color: INK_SOFT, textAlign: "right" },
   metaValue: { fontSize: 9.5, fontWeight: 700, color: INK, textAlign: "right" },
   accentBar: { height: 2.5, backgroundColor: ACCENT, borderRadius: 2, marginTop: 8, marginBottom: 14 },
@@ -61,10 +63,13 @@ export const sharedStyles = StyleSheet.create({
   checkRow: { flexDirection: "row", alignItems: "center", marginBottom: 3 },
   checkBox: { width: 9, height: 9, borderWidth: 1, borderColor: INK, marginRight: 5 },
   checkBoxFilled: { width: 9, height: 9, backgroundColor: ACCENT, marginRight: 5 },
+  checkBoxTick: { width: 9, height: 9 },
   checkLabel: { fontSize: 8.5, color: INK, lineHeight: 1.3 },
-  signatureRow: { flexDirection: "row", justifyContent: "space-between", marginTop: 34, marginBottom: 6 },
+  signatureRow: { flexDirection: "row", justifyContent: "space-between", marginTop: 14, marginBottom: 6, alignItems: "flex-end" },
   signatureBlock: { width: "45%" },
-  signatureLine: { borderTopWidth: 1, borderTopColor: INK, marginBottom: 5, height: 30 },
+  // La riga sta SOTTO lo spazio bianco: si firma sopra la riga, con la
+  // dicitura subito sotto.
+  signatureLine: { borderBottomWidth: 1, borderBottomColor: INK, marginBottom: 5, height: 34 },
   signatureImage: { height: 30, marginBottom: 5, objectFit: "contain" },
   signatureLabel: { fontSize: 8, color: INK_SOFT, textAlign: "center" },
   footer: {
@@ -92,25 +97,20 @@ export function fmtDate(iso: string | null | undefined): string {
 
 export function fmtEuro(n: number | null): string {
   if (n == null) return "—";
-  return `${n.toFixed(2).replace(".", ",")} €`;
+  const [intero, decimali] = Math.abs(n).toFixed(2).split(".");
+  return `${n < 0 ? "-" : ""}${intero.replace(/\B(?=(\d{3})+$)/g, ".")},${decimali} €`;
 }
 
 /** Intestazione fissa (logo/ragione sociale a sinistra, recapiti a destra),
  * ripetuta identica su ogni pagina di ogni documento del fascicolo. */
 export function DocHeader({ settings }: { settings: CompanySettings }) {
-  const hasLogo = Boolean(settings.logoUrl);
   return (
     <View style={sharedStyles.headerRow} fixed>
       <View>
-        {hasLogo ? (
-          // eslint-disable-next-line jsx-a11y/alt-text
-          <Image style={sharedStyles.logo} src={settings.logoUrl} />
-        ) : (
-          <Text style={sharedStyles.companyName}>{settings.ragioneSociale || "Ragione sociale non impostata"}</Text>
-        )}
+        <LogoMedicalCenter />
       </View>
       <View style={sharedStyles.companyBlock}>
-        {hasLogo && settings.ragioneSociale ? (
+        {settings.ragioneSociale ? (
           <Text style={[sharedStyles.companyLine, { fontWeight: 700, color: INK }]}>{settings.ragioneSociale}</Text>
         ) : null}
         {settings.indirizzo ? <Text style={sharedStyles.companyLine}>{settings.indirizzo}</Text> : null}
@@ -132,10 +132,23 @@ export function DocFooter({ left, right }: { left: string; right?: (info: { page
   );
 }
 
+/** Casella da sola, spuntata o vuota. La spunta è un disegno, non un "✓": quel
+ * carattere non esiste nei font standard dei PDF e usciva come spazio vuoto. */
+export function CheckBox({ checked }: { checked: boolean }) {
+  if (!checked) return <View style={sharedStyles.checkBox} />;
+  return (
+    <View style={sharedStyles.checkBoxFilled}>
+      <Svg style={sharedStyles.checkBoxTick} viewBox="0 0 9 9">
+        <Path d="M 1.9 4.7 L 3.8 6.6 L 7.2 2.6" stroke="#ffffff" strokeWidth={1.3} fill="none" />
+      </Svg>
+    </View>
+  );
+}
+
 export function Check({ checked, label }: { checked: boolean; label: string }) {
   return (
     <View style={sharedStyles.checkRow}>
-      <View style={checked ? sharedStyles.checkBoxFilled : sharedStyles.checkBox} />
+      <CheckBox checked={checked} />
       <Text style={sharedStyles.checkLabel}>{label}</Text>
     </View>
   );
@@ -173,7 +186,9 @@ export function DocTitleBlock({
   return (
     <>
       <View style={sharedStyles.titleRow}>
-        <Text style={sharedStyles.title}>{title}</Text>
+        <View style={sharedStyles.titleBox}>
+          <Text style={sharedStyles.title}>{title}</Text>
+        </View>
         <View style={sharedStyles.metaBlock}>
           <Text style={sharedStyles.metaLine}>N. Fascicolazione</Text>
           <Text style={sharedStyles.metaValue}>{fascicoloNumero}</Text>
@@ -187,5 +202,56 @@ export function DocTitleBlock({
       </View>
       <View style={sharedStyles.accentBar} />
     </>
+  );
+}
+
+/** Titoletto più testo che restano sempre sulla stessa pagina: senza, il
+ * titolo poteva restare da solo in fondo al foglio. */
+export function Paragrafo({ titolo, testo }: { titolo: string; testo: string }) {
+  return (
+    <View wrap={false}>
+      <Text style={sharedStyles.legalTitle}>{titolo}</Text>
+      <Text style={sharedStyles.para}>{testo}</Text>
+    </View>
+  );
+}
+
+/** Testo lungo a paragrafi: tra un paragrafo e l'altro si può cambiare
+ * pagina, dentro un paragrafo no (niente singole righe orfane). */
+export function TestoLungo({ titolo, testo }: { titolo: string; testo: string }) {
+  const [primo, ...altri] = testo.split("\n\n");
+  return (
+    <>
+      <View wrap={false}>
+        <Text style={sharedStyles.sectionLabel}>{titolo}</Text>
+        <Text style={[sharedStyles.para, { marginBottom: 7 }]}>{primo}</Text>
+      </View>
+      {altri.map((p, i) => (
+        <View key={i} wrap={false}>
+          <Text style={[sharedStyles.para, { marginBottom: 7 }]}>{p}</Text>
+        </View>
+      ))}
+    </>
+  );
+}
+
+/** Riga per la firma con la data accanto. Con `firma` (immagine) la riga
+ * vuota viene sostituita dalla firma già pronta. */
+export function RigaFirma({ dicitura, data, firma }: { dicitura: string; data: string; firma?: string | null }) {
+  return (
+    <View style={sharedStyles.signatureRow} wrap={false}>
+      <View style={sharedStyles.signatureBlock}>
+        {firma ? (
+          // eslint-disable-next-line jsx-a11y/alt-text
+          <Image style={sharedStyles.signatureImage} src={firma} />
+        ) : (
+          <View style={sharedStyles.signatureLine} />
+        )}
+        <Text style={sharedStyles.signatureLabel}>{dicitura}</Text>
+      </View>
+      <View style={sharedStyles.signatureBlock}>
+        <Text style={[sharedStyles.metaValue, { textAlign: "center" }]}>{data}</Text>
+      </View>
+    </View>
   );
 }

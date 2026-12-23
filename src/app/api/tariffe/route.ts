@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireBasicAuth } from "@/lib/basic-auth";
 import { registraAttivita } from "@/lib/attivita";
-import { listTariffe, upsertTariffa, removeTariffa, type Tariffa } from "@/lib/tariffe";
+import { requireBasicAuth } from "@/lib/basic-auth";
+import { catalogoAggiornato } from "@/lib/catalogo";
+import { DatiNonValidi, euro, leggiCorpo, nomeEsistente, rigaDiTesto, rispostaErrore } from "@/lib/impostazioni-validazione";
+import { listTariffe, removeTariffa, upsertTariffa } from "@/lib/tariffe";
 
 export const runtime = "nodejs";
 
@@ -11,7 +13,7 @@ export async function GET() {
     const tariffe = await listTariffe();
     return NextResponse.json({ tariffe });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    return rispostaErrore(err);
   }
 }
 
@@ -21,23 +23,27 @@ export async function POST(req: NextRequest) {
   if (unauthorized) return unauthorized;
 
   try {
-    const body = (await req.json()) as Tariffa;
+    const body = await leggiCorpo(req);
+    const importo = euro(body.importo, "Importo");
+    if (importo == null) throw new DatiNonValidi("Importo: campo obbligatorio.");
+    const categoria = nomeEsistente(body.categoria, "Categoria");
+    const sottocategoria = rigaDiTesto(body.sottocategoria, "Sottocategoria", { obbligatorio: false }) || null;
     const tariffe = await upsertTariffa({
-      categoria: body.categoria,
-      sottocategoria: body.sottocategoria || null,
-      importo: Number(body.importo),
+      categoria,
+      sottocategoria,
+      importo,
       unita: body.unita === "settimana" ? "settimana" : "giorno",
-      nota: body.nota || null,
-      costoConsegna: body.costoConsegna != null ? Number(body.costoConsegna) : null,
+      nota: rigaDiTesto(body.nota, "Note", { max: 200, obbligatorio: false }) || null,
+      costoConsegna: euro(body.costoConsegna, "Consegna e ritiro", { consentiZero: true }),
     });
     registraAttivita(req, {
       azione: "Tariffa salvata",
-      oggetto: [body.categoria, body.sottocategoria].filter(Boolean).join(" · "),
-      dettaglio: `${Number(body.importo)} € ${body.unita === "settimana" ? "a settimana" : "al giorno"}`,
+      oggetto: [categoria, sottocategoria].filter(Boolean).join(" · "),
+      dettaglio: `${importo} € ${body.unita === "settimana" ? "a settimana" : "al giorno"}`,
     });
-    return NextResponse.json({ tariffe });
+    return NextResponse.json({ tariffe, catalogo: await catalogoAggiornato() });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+    return rispostaErrore(err);
   }
 }
 
@@ -46,18 +52,15 @@ export async function DELETE(req: NextRequest) {
   if (unauthorized) return unauthorized;
 
   try {
-    const categoria = req.nextUrl.searchParams.get("categoria");
+    const categoria = nomeEsistente(req.nextUrl.searchParams.get("categoria"), "Categoria");
     const sottocategoria = req.nextUrl.searchParams.get("sottocategoria");
-    if (!categoria) {
-      return NextResponse.json({ error: "Categoria obbligatoria" }, { status: 400 });
-    }
     const tariffe = await removeTariffa(categoria, sottocategoria || null);
     registraAttivita(req, {
       azione: "Tariffa eliminata",
       oggetto: [categoria, sottocategoria].filter(Boolean).join(" · "),
     });
-    return NextResponse.json({ tariffe });
+    return NextResponse.json({ tariffe, catalogo: await catalogoAggiornato() });
   } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+    return rispostaErrore(err);
   }
 }
