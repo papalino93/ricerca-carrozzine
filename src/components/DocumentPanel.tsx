@@ -32,7 +32,6 @@ const CONTRATTO_VUOTO = {
   dataNascita: "",
   codiceFiscale: "",
   documento: "",
-  cauzione: "",
 };
 
 interface VerbaleGenerato {
@@ -548,28 +547,15 @@ export function DocumentPanel({ device, onClose, forcedTipo, conferma }: Documen
                 />
               </div>
             </div>
-            <div className="field-row">
-              <div className="field">
-                <label htmlFor="nol-doc-cauzione">Deposito cauzionale €</label>
-                <input
-                  id="nol-doc-cauzione"
-                  inputMode="decimal"
-                  value={contratto.cauzione}
-                  onChange={(e) => scriviContratto("cauzione", e.target.value)}
-                  maxLength={20}
-                  autoComplete="off"
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="nol-doc-cf">Codice fiscale</label>
-                <input
-                  id="nol-doc-cf"
-                  value={contratto.codiceFiscale}
-                  onChange={(e) => scriviContratto("codiceFiscale", e.target.value.toUpperCase())}
-                  maxLength={16}
-                  autoComplete="off"
-                />
-              </div>
+            <div className="field">
+              <label htmlFor="nol-doc-cf">Codice fiscale</label>
+              <input
+                id="nol-doc-cf"
+                value={contratto.codiceFiscale}
+                onChange={(e) => scriviContratto("codiceFiscale", e.target.value.toUpperCase())}
+                maxLength={16}
+                autoComplete="off"
+              />
             </div>
             <div className="field-row">
               <div className="field">
@@ -593,8 +579,8 @@ export function DocumentPanel({ device, onClose, forcedTipo, conferma }: Documen
               </div>
             </div>
             <p className="nol-muted nol-gap">
-              I campi vuoti restano in bianco sul contratto, da completare a penna. Documento e cauzione
-              compaiono solo sul PDF: il gestionale non li conserva.
+              I campi vuoti restano in bianco sul contratto, da completare a penna. Il documento
+              d&apos;identità compare solo sul PDF: il gestionale non lo conserva.
             </p>
           </>
         ) : null}

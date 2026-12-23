@@ -7,7 +7,7 @@ import "@/app/styles/privacy.css";
 
 export interface StatoPrivacyCliente {
   privacyFirmata: string | null;
-  promoWhatsapp: boolean | null;
+  avvisiWhatsapp: boolean | null;
 }
 
 /** Dice se il cliente ha già firmato la privacy e permette di segnarlo. Finché
@@ -27,7 +27,7 @@ export function PrivacyCliente({
   const id = useId();
   const [modifica, setModifica] = useState(false);
   const [data, setData] = useState(stato.privacyFirmata ?? todayIso());
-  const [promo, setPromo] = useState(stato.promoWhatsapp ?? false);
+  const [whatsapp, setWhatsapp] = useState(stato.avvisiWhatsapp ?? false);
   const [salvando, setSalvando] = useState(false);
   const [errore, setErrore] = useState<string | null>(null);
 
@@ -39,11 +39,11 @@ export function PrivacyCliente({
       const res = await fetch("/api/clienti", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nome, azione: "privacy", firmata, promoWhatsapp: promo }),
+        body: JSON.stringify({ nome, azione: "privacy", firmata, avvisiWhatsapp: whatsapp }),
       });
       const body = await readJson(res);
       if (!res.ok) throw new Error(body.error || "Salvataggio non riuscito");
-      onChange({ privacyFirmata: body.client.privacyFirmata, promoWhatsapp: body.client.promoWhatsapp });
+      onChange({ privacyFirmata: body.client.privacyFirmata, avvisiWhatsapp: body.client.avvisiWhatsapp });
       setModifica(false);
     } catch (err) {
       setErrore(networkErrorMessage(err));
@@ -57,14 +57,14 @@ export function PrivacyCliente({
       <div className="privacy-cliente firmata">
         <p>
           <b>Privacy firmata il {formatDateIt(stato.privacyFirmata)}</b>
-          <span>Promozioni su WhatsApp: {stato.promoWhatsapp ? "sì" : "no"}</span>
+          <span>{stato.avvisiWhatsapp ? "Avvisi: anche su WhatsApp" : "Avvisi: solo per telefono, non su WhatsApp"}</span>
         </p>
         <button
           type="button"
           className="btn"
           onClick={() => {
             setData(stato.privacyFirmata ?? todayIso());
-            setPromo(stato.promoWhatsapp ?? false);
+            setWhatsapp(stato.avvisiWhatsapp ?? false);
             setModifica(true);
           }}
         >
@@ -85,9 +85,9 @@ export function PrivacyCliente({
           <label htmlFor={`${id}-data`}>Firmata il</label>
           <input id={`${id}-data`} type="date" max={todayIso()} value={data} onChange={(e) => setData(e.target.value)} />
         </div>
-        <label className="privacy-promo">
-          <input type="checkbox" checked={promo} onChange={(e) => setPromo(e.target.checked)} />
-          Ha detto sì alle promozioni su WhatsApp
+        <label className="privacy-whatsapp">
+          <input type="checkbox" checked={whatsapp} onChange={(e) => setWhatsapp(e.target.checked)} />
+          Vuole gli avvisi su WhatsApp
         </label>
       </div>
       {errore ? (

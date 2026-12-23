@@ -51,8 +51,8 @@ export interface ClientRecord {
   /** Giorno (ISO) in cui ha firmato il foglio privacy, null se non l'ha
    * ancora fatto: decide se il foglio esce insieme a contratti e commesse. */
   privacyFirmata: string | null;
-  /** Consenso facoltativo alle promozioni su WhatsApp; null = mai chiesto. */
-  promoWhatsapp: boolean | null;
+  /** Vuole gli avvisi (commesse, scadenze, plantari) su WhatsApp; null = mai chiesto. */
+  avvisiWhatsapp: boolean | null;
 }
 
 /** Via, CAP e città raccolti al momento del noleggio. */
@@ -84,7 +84,7 @@ const HEADER = [
   "Punti",
   "CodiceFiscale",
   "PrivacyFirmata",
-  "PromoWhatsapp",
+  "AvvisiWhatsapp",
 ];
 
 function toClient(row: string[]): ClientRecord {
@@ -109,7 +109,7 @@ function toClient(row: string[]): ClientRecord {
     punti,
     codiceFiscale,
     privacyFirmata,
-    promoWhatsapp,
+    avvisiWhatsapp,
   ] = row;
   return {
     nome: nome ?? "",
@@ -138,7 +138,7 @@ function toClient(row: string[]): ClientRecord {
     punti: parseNumero(punti) ?? 0,
     codiceFiscale: codiceFiscale || null,
     privacyFirmata: parseDataIso(privacyFirmata) ?? null,
-    promoWhatsapp: promoWhatsapp ? /^s/i.test(promoWhatsapp.trim()) : null,
+    avvisiWhatsapp: avvisiWhatsapp ? /^s/i.test(avvisiWhatsapp.trim()) : null,
   };
 }
 
@@ -164,7 +164,7 @@ function toRow(c: ClientRecord): string[] {
     String(c.punti),
     c.codiceFiscale ?? "",
     c.privacyFirmata ?? "",
-    c.promoWhatsapp == null ? "" : c.promoWhatsapp ? "Sì" : "No",
+    c.avvisiWhatsapp == null ? "" : c.avvisiWhatsapp ? "Sì" : "No",
   ];
 }
 
@@ -290,7 +290,7 @@ export function EMPTY_CLIENT_TEMPLATE(nome: string, codiceFiscale: string | null
     punti: 0,
     codiceFiscale,
     privacyFirmata: null,
-    promoWhatsapp: null,
+    avvisiWhatsapp: null,
   };
 }
 
@@ -431,7 +431,7 @@ export async function mergeClients(origine: string, destinazione: string): Promi
     // Vale il foglio firmato per ultimo, con la scelta fatta su quello.
     if ((doppia.privacyFirmata ?? "") > (unita.privacyFirmata ?? "")) {
       unita.privacyFirmata = doppia.privacyFirmata;
-      unita.promoWhatsapp = doppia.promoWhatsapp;
+      unita.avvisiWhatsapp = doppia.avvisiWhatsapp;
     }
     if ((doppia.ultimoNoleggio ?? "") > (unita.ultimoNoleggio ?? "")) {
       unita.ultimoNoleggio = doppia.ultimoNoleggio;
@@ -445,7 +445,7 @@ export async function mergeClients(origine: string, destinazione: string): Promi
 }
 
 /** Segna (o toglie, con `firmata` null) il foglio privacy firmato. */
-export async function segnaPrivacy(nome: string, firmata: unknown, promoWhatsapp: unknown): Promise<ClientRecord> {
+export async function segnaPrivacy(nome: string, firmata: unknown, avvisiWhatsapp: unknown): Promise<ClientRecord> {
   if (firmata !== null && (typeof firmata !== "string" || !isIsoDay(firmata) || firmata > todayIso())) {
     throw new ClientiError("Indica il giorno in cui il cliente ha firmato (non nel futuro)");
   }
@@ -455,7 +455,7 @@ export async function segnaPrivacy(nome: string, firmata: unknown, promoWhatsapp
     clients[idx] = {
       ...clients[idx],
       privacyFirmata: firmata,
-      promoWhatsapp: firmata ? promoWhatsapp === true : null,
+      avvisiWhatsapp: firmata ? avvisiWhatsapp === true : null,
     };
     await saveClients(clients);
     return clients[idx];

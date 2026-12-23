@@ -31,7 +31,7 @@ const styles = StyleSheet.create({
 
 export const CONSENSI = [
   "Ho letto l'informativa e acconsento al trattamento dei miei dati, compresi quelli che possono rivelare lo stato di salute.",
-  "Facoltativo: acconsento a ricevere promozioni e novità di Medical Center su WhatsApp, anche tramite il suo canale.",
+  "Facoltativo: acconsento a ricevere su WhatsApp le comunicazioni che mi riguardano (arrivo di una commessa, scadenza di un noleggio, promemoria per i plantari).",
 ];
 
 function Caselle({ celle, ultima }: { celle: [string, string | null | undefined][]; ultima?: boolean }) {

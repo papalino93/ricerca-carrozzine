@@ -2,7 +2,6 @@ import { Document, Image, Page, StyleSheet, Text, View } from "@react-pdf/render
 import type { CompanySettings } from "@/lib/settings";
 import { dividiClausole } from "@/lib/contratto-testi";
 import { daysBetweenIso, isIsoDay } from "@/lib/dates";
-import { parseNumero } from "@/lib/importo";
 import { fmtEuro } from "@/lib/tariffe-types";
 import { pdfText } from "./pdf-text";
 import { LogoMedicalCenter } from "./logo";
@@ -37,8 +36,6 @@ export interface DatiContratto {
   dataNascita?: string | null;
   codiceFiscale?: string | null;
   documento?: string | null;
-  /** Importo come l'ha scritto l'operatore ("50", "2,50"). */
-  cauzione?: string | null;
 }
 
 export interface VerbaleDocumentProps {
@@ -357,13 +354,6 @@ function Caselle({ celle, last }: { celle: [string, string][]; last?: boolean })
 
 const giorno = (iso: string | null | undefined) => (iso ? fmtDate(iso) : "");
 
-/** "50" diventa "50,00 €"; quello che non è un numero ("compresa") resta com'è. */
-function importo(testo: string | null | undefined): string {
-  const pulito = testo?.replace(/€/g, "").trim() ?? "";
-  const n = parseNumero(pulito);
-  return n == null ? pulito : fmtEuro(n);
-}
-
 /** I quattro prospetti citati dalle clausole, con gli stessi nomi. */
 function Prospetti({
   data,
@@ -423,11 +413,6 @@ function Prospetti({
                 ? `${fmtEuro(tariffa.importo)} ${tariffa.unita === "settimana" ? "alla settimana" : "al giorno"}`
                 : "",
             ],
-            ["Deposito cauzionale", importo(contratto?.cauzione)],
-          ]}
-        />
-        <Caselle
-          celle={[
             ["Consegna e ritiro a domicilio", tariffa?.costoConsegna != null ? fmtEuro(tariffa.costoConsegna) : ""],
           ]}
           last={!tariffa?.nota}

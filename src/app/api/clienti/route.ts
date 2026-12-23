@@ -109,7 +109,7 @@ interface PatchBody {
   azione: "tessera" | "anagrafica" | "unisci" | "privacy";
   /** Giorno della firma ("privacy"), null se non è firmata. */
   firmata: string | null;
-  promoWhatsapp: boolean;
+  avvisiWhatsapp: boolean;
   delta: number;
   patch: AnagraficaPatch;
   /** Nuovo nome, se l'operatore corregge un refuso: rinomina la riga
@@ -165,7 +165,7 @@ export async function PATCH(req: NextRequest) {
       }
 
       case "privacy": {
-        const client = await segnaPrivacy(nome, body.firmata ?? null, body.promoWhatsapp);
+        const client = await segnaPrivacy(nome, body.firmata ?? null, body.avvisiWhatsapp);
         registraAttivita(req, {
           azione: client.privacyFirmata ? "Privacy segnata come firmata" : "Privacy segnata come non firmata",
           oggetto: `Cliente ${client.nome}`,

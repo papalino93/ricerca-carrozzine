@@ -46,7 +46,7 @@
   margin: 0;
 }
 
-.privacy-promo {
+.privacy-whatsapp {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -54,7 +54,7 @@
   cursor: pointer;
 }
 
-.privacy-promo input {
+.privacy-whatsapp input {
   width: 20px;
   height: 20px;
   flex: none;

@@ -39,11 +39,11 @@ export const GUIDA: CapitoloGuida[] = [
         titolo: "Stampare il contratto",
         passi: [
           "Si apre da solo dopo “Conferma noleggio”. Per ritrovarlo tocca “Documenti” sulla scheda dell'ausilio.",
-          "Completa quello che manca: rientro previsto, documento d'identità, deposito cauzionale, dati di nascita.",
+          "Completa quello che manca: rientro previsto, documento d'identità, codice fiscale, dati di nascita.",
           "Tocca “Stampa” oppure “Scarica PDF”.",
           "Fai firmare il cliente due volte: per il contratto e per le clausole da approvare a parte.",
         ],
-        nota: "Documento d'identità e cauzione restano solo sul foglio stampato: il gestionale non li conserva.",
+        nota: "Il documento d'identità resta solo sul foglio stampato: il gestionale non lo conserva.",
       },
       {
         id: "restituzione",
@@ -110,7 +110,7 @@ export const GUIDA: CapitoloGuida[] = [
         passi: [
           "Se il cliente non l'ha ancora firmata, il foglio esce da solo insieme al contratto o alla scheda commessa, già compilato.",
           "Fallo firmare e conservalo a parte, nel raccoglitore delle privacy.",
-          "Nella scheda del cliente (o nella finestra del contratto) controlla la data e indica se ha detto sì alle promozioni su WhatsApp.",
+          "Nella scheda del cliente (o nella finestra del contratto) controlla la data e indica se vuole gli avvisi su WhatsApp.",
           "Tocca “Segna come firmata”. Da quel momento il foglio non esce più: su contratti e commesse resta solo una riga con la data.",
         ],
         nota: "Finché non la segni come firmata, il foglio continua a uscire. Tessera fedeltà e plantari hanno il loro modulo, che si firma a parte.",
@@ -195,10 +195,10 @@ export const GUIDA: CapitoloGuida[] = [
           "Non è stato segnato. Apri la sua scheda e tocca “Segna come firmata”, mettendo la data scritta sul foglio.",
       },
       {
-        id: "promo-revoca",
-        titolo: "Un cliente non vuole più promozioni su WhatsApp",
+        id: "avvisi-whatsapp",
+        titolo: "Posso avvisare il cliente su WhatsApp?",
         testo:
-          "Apri la sua scheda, accanto a “Privacy firmata il…” tocca “Correggi”, togli la spunta e salva. Poi toglilo anche dalle liste su WhatsApp: il gestionale non è collegato a WhatsApp.",
+          "Sì, se sul foglio privacy ha scelto di ricevere gli avvisi lì: lo leggi nella sua scheda, sotto “Privacy firmata il…”. Se cambia idea tocca “Correggi”, sistema la spunta e salva. I messaggi li mandi tu: il gestionale non è collegato a WhatsApp.",
       },
       {
         id: "noleggio-sbagliato",

@@ -354,7 +354,7 @@ export function SettingsClient({
               <TestoLegale
                 id="imp-privacy"
                 etichetta="Informativa privacy"
-                aiuto="Un paragrafo per riga. I due consensi (dati e promozioni su WhatsApp) e la firma si aggiungono da soli."
+                aiuto="Un paragrafo per riga. I due consensi (dati e avvisi su WhatsApp) e la firma si aggiungono da soli."
                 valore={bozza.informativaPrivacy}
                 onChange={(v) => scrivi("informativaPrivacy", v)}
               />

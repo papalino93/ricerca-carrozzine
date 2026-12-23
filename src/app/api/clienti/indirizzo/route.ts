@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
             luogoNascita: c?.luogoNascita ?? "",
             dataNascita: c?.dataNascita ?? "",
             codiceFiscale: c?.codiceFiscale ?? "",
-            privacy: c ? { privacyFirmata: c.privacyFirmata, promoWhatsapp: c.promoWhatsapp } : null,
+            privacy: c ? { privacyFirmata: c.privacyFirmata, avvisiWhatsapp: c.avvisiWhatsapp } : null,
           }
         : {}),
     });

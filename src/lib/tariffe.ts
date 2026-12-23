@@ -26,7 +26,7 @@ const DEFAULT_TARIFFE: Tariffa[] = [
   { categoria: "Magnetoterapia", sottocategoria: null, importo: 6, unita: "giorno", nota: null, costoConsegna: null },
   { categoria: "Magnetoterapia", sottocategoria: "Con cuscino 40x40", importo: 7, unita: "giorno", nota: null, costoConsegna: null },
   { categoria: "Magnetoterapia", sottocategoria: "Con materasso", importo: 8, unita: "giorno", nota: null, costoConsegna: null },
-  { categoria: "Kinetek", sottocategoria: null, importo: 85, unita: "settimana", nota: null, costoConsegna: null },
+  { categoria: "Kinetek", sottocategoria: null, importo: 12, unita: "giorno", nota: null, costoConsegna: null },
   // La vecchia nota libera "+ ritiro e consegna 20/30€" è sostituita dal
   // campo strutturato sotto: l'operatore imposta qui il valore esatto da
   // Impostazioni → Tariffe, l'importo fisso non era ricavabile da un range.
