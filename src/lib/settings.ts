@@ -1,4 +1,5 @@
 import "server-only";
+import { allineaColonne } from "./colonne";
 import { readSheet, writeSheet } from "./sheets";
 
 export interface CompanySettings {
@@ -117,8 +118,8 @@ export async function getSettingsSafe(): Promise<CompanySettings> {
 
 export async function getSettings(): Promise<CompanySettings> {
   const rows = await readSheet(TAB);
-  const row = rows[1];
-  if (!row) return EMPTY_SETTINGS;
+  if (!rows[1]) return EMPTY_SETTINGS;
+  const row = allineaColonne(rows[0], HEADER, rows[1]);
 
   const [
     ragioneSociale,

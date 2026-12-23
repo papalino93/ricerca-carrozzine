@@ -1,5 +1,6 @@
 import "server-only";
 import { parseNumero } from "./importo";
+import { allineaColonne } from "./colonne";
 import { readSheet, writeSheet } from "./sheets";
 import { appendHistoryEvent } from "./history";
 import { normalizeName, upsertClient } from "./clients";
@@ -153,7 +154,7 @@ export async function listDevices(): Promise<Device[]> {
   return rows
     .slice(1) // salta l'intestazione
     .filter((row) => row.length > 0 && row[0])
-    .map(toDevice);
+    .map((row) => toDevice(allineaColonne(rows[0], HEADER, row)));
 }
 
 export async function saveAllDevices(devices: Device[]): Promise<void> {
