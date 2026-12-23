@@ -2,6 +2,7 @@ import "server-only";
 import { createHash, timingSafeEqual } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { verifySheetCredential, verifySheetCredentialState } from "./users";
+import { isTwoFactorEnabledForLogin } from "./twofactor";
 import { readSessionToken, SESSION_COOKIE } from "./session";
 
 const REALM = "Area amministrazione";
@@ -122,7 +123,15 @@ export async function verifyCredentials(username: string, password: string): Pro
 async function isAuthorized(req: NextRequest): Promise<EsitoAuth> {
   const creds = decodeBasicAuth(req);
   if (!creds) return "negato";
-  return verifyCredentials(creds.username, creds.password);
+  const esito = await verifyCredentials(creds.username, creds.password);
+  if (esito !== "ok") return esito;
+
+  // Con questo metodo non c'è modo di chiedere il codice: chi ha la 2FA
+  // attiva deve passare dalla pagina di accesso, altrimenti nome e password
+  // basterebbero e il secondo fattore non proteggerebbe nulla.
+  const dueFattori = await isTwoFactorEnabledForLogin(creds.username);
+  if (dueFattori === "verifica-fallita") return "verifica-fallita";
+  return dueFattori ? "negato" : "ok";
 }
 
 /**

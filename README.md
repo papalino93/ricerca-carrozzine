@@ -215,6 +215,10 @@ tab `Attivita` del foglio, creata da sola alla prima operazione.
 Chi aggiunge una rotta che scrive dati deve chiamare `registraAttivita`
 (`src/lib/attivita.ts`) subito dopo l'operazione riuscita.
 
+Chi ha la 2FA attiva entra solo dalla pagina di accesso: l'header
+`Authorization: Basic` (usato da vecchie postazioni) viene rifiutato, perché
+non permette di chiedere il codice.
+
 ## Logo aziendale e foto dispositivi (nessuno storage esterno)
 
 Il logo caricato da **Impostazioni azienda** e la foto di ogni dispositivo
